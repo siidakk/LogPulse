@@ -152,6 +152,42 @@ Ran A's real chain (`run_day1_A.py` from branch `a/day1-ingest-detection`) on B'
 
 ---
 
+## Integration review: A + B + Codex (2026-12-07)
+
+Codex pushed `codex/platform` (`2c9429d`, C1–C3: schemas, `common/io.py`, fixtures, `features.py`, `detectors/metrics.py`, 31 tests). B trial-merged all three branches **locally only** (`local/integration-test`, not pushed), ran the full chain on the synthetic set, and tested every page.
+
+**Merge status:** Codex's branch has **unrelated history** (needs `--allow-unrelated-histories`) and conflicts with A's branch in 4 files: `.gitignore`, `requirements.txt`, `common/features.py`, `common/schemas.py`. A and Codex both say: keep **Codex's** `common/*`. B used that, plus a combined `.gitignore`.
+
+**What works when combined:**
+
+| Check | Result |
+|---|---|
+| A ingest → Codex `features.py` on B's data | ✅ 39,368 events → 7,200 windows (metrics joined, all 5 services) |
+| Codex `detectors/metrics.py` | ✅ 635 metric signals. Early warnings: order-service mem trend **14:21** (S2 fails 15:35, **74 min early**), postgres-db trend **19:10** (S3 outage 19:15), auth-service trend **21:14** (S4 outage 21:20) |
+| All 5 pages (Home, Data Explorer, Logs & Metrics, Anomalies, Ask Advisor) | ✅ no exceptions, both in **outputs** mode (460 merged anomalies) and **fixtures** mode (Codex's fixtures) |
+| Advisor on combined outputs | ✅ "Why is CPU high on auth-service?" → cpu_high 21:03 + trigger `bcrypt_cost=14` |
+| Advisor on Codex's `recommendations.json` fixture | ✅ "What should I do?" → "Restore database pool capacity (postgres-db), confidence 87%, ~15 min, steps…". The Day 2 path works. |
+
+**🔴 Blocking breaks: `python -m agents.anomaly` crashes once Codex's code is merged:**
+
+| # | Break | Owner | Suggested fix |
+|---|---|---|---|
+| 1 | `agents/detectors/traffic.py` is an **empty file**; A's `codex_hits()` only catches `ImportError`, so `traffic.classify` raises `AttributeError`. | Codex (C4) / A | Codex: implement `classify(windows)`, or stub `def classify(windows): return []`. A: also catch `AttributeError`. |
+| 2 | **Interface mismatch:** Codex's `metrics.detect()` returns `list[Anomaly]` (pydantic, `ts_start`). A's merger expects hit **dicts** with `window_start`, `score`, `detector`, `type`, `details`. | A + Codex agree | Simplest: A converts: `dict(source=a.source, service=a.service, type=a.type, window_start=a.ts_start, score=a.score, detector=a.detector, details=a.evidence.metrics)`. |
+| 3 | **Schema strictness:** Codex's `Evidence.metrics` is `dict[str, float \| None]` with `extra="forbid"`; A's evidence puts `detectors_fired` (list) and `detector_details` (dict) in `metrics`, so A's `Anomaly(**a)` fails validation. | A + Codex agree | A: keep only numbers in `metrics` (e.g. `n_detectors`), or Codex: loosen to `dict[str, Any]`. |
+
+B verified that with a throwaway in-memory adapter for #1–#3 (scratchpad only, no repo file changed), the chain completes and writes 460 valid anomalies.
+
+**🟠 Quality issues (non-blocking):**
+- Codex's z-score rule flags `|z| > 3` in **both directions** and on plain noise: `mem_high` fires at 00:10 with memory at 46%, and `cpu_high` at 01:16. That's 83 cpu_high + 67 mem_high, mostly false positives. Suggest: positive z only for `*_high`, plus a floor (e.g. value > 70%) or ≥3 consecutive minutes.
+- S1 (benign 10:00 spike) still shows as `volume_spike` high, plus z-based `cpu_high`, until the traffic classifier (C4) lands.
+- `requirements.txt` (Codex) pins `streamlit>=1.32` and `pandas<3`. B's pages use `width="stretch"` and dataframe row selection, which need a **recent Streamlit**. Please set `streamlit>=1.50`. B tested on Streamlit 1.62 / pandas 3.0, and the code also runs on pandas 2.x.
+- Codex's `features.py` zero-fills quiet minutes: **1,078,154 windows** for BGL's 7-month span (per CODEX_WORKLOG). B's pages handle it, but loading ~1M × 51 columns is heavy for Streamlit. Consider not persisting all-zero BGL minutes, or B will add column-projected loading.
+- A's Data Explorer ignores the fixtures/outputs toggle (always real data). Minor.
+- There's still no `main` branch. Suggest the team creates `main` from the integrated result at the freeze.
+
+---
+
 ## Gemini live-test log (2026-12-07)
 
 The key authenticates (stored **only** in env vars, never in any file or commit). Models visible to the key: `gemini-3.8-flash`, `3.7-flash`, `3.6-flash`, `3.5-flash` (+ `2.5-flash` default).
