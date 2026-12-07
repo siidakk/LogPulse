@@ -152,6 +152,29 @@ Ran A's real chain (`run_day1_A.py` from branch `a/day1-ingest-detection`) on B'
 
 ---
 
+## Full 4-source run on `integration/day1` (2026-12-07)
+
+Downloaded the Loghub 2k samples (new helper: `python scripts/download_loghub.py`; `data/` is git-ignored, so each teammate runs it once). Ran the whole chain locally (anomaly step via B's in-memory adapter until the 3 breaks are fixed) and served the dashboard at `http://localhost:8501`.
+
+| Step | Result |
+|---|---|
+| A ingest | HDFS 2,000 / BGL 2,000 / OpenStack 2,000 / synthetic 39,368 lines, **0 failed**; 16 / 105 / 32 / 40 templates → 45,368 events |
+| Codex features | **1,085,354 windows** (BGL's 7-month span is gap-filled minute by minute) |
+| A anomaly merge (+ Codex metric detectors) | 1,462 anomalies: BGL 937, HDFS 62, OpenStack 3, synthetic 460 |
+| A Day 1 report | written |
+| Page load times (AppTest, per source) | every page ≤ 1.5 s for every source, no exceptions; the 1M-row windows file is fine |
+
+Full run time ≈ 75 s. **Note for A:** BGL gets 935 *high*-severity anomalies (550 `new_template`). Most BGL templates are rare by nature, so the template detector and the severity rules are too eager there. Consider per-source thresholds.
+
+**Teammate quick start (any branch with all agents):**
+```powershell
+pip install -r requirements.txt
+python scripts/download_loghub.py
+python scripts/gen_synthetic.py --processed
+python -m agents.ingest; python -m common.features; python -m agents.anomaly; python -m reports.day1_report
+streamlit run app/Home.py
+```
+
 ## Integration branch `integration/day1` (pushed 2026-12-07, commit `51904a4`)
 
 Pushed at the user's request. It combines all three branches: B's branch (which already contains A's `cab4135`) + `codex/platform` (`2c9429d`), merged with `--allow-unrelated-histories`.
