@@ -152,6 +152,14 @@ Ran A's real chain (`run_day1_A.py` from branch `a/day1-ingest-detection`) on B'
 
 ---
 
+## Integration branch `integration/day1` (pushed 2026-12-07, commit `51904a4`)
+
+Pushed at the user's request. It combines all three branches: B's branch (which already contains A's `cab4135`) + `codex/platform` (`2c9429d`), merged with `--allow-unrelated-histories`.
+- Conflicts resolved as A and Codex asked: Codex's `common/schemas.py`, `common/features.py`, `requirements.txt`; `.gitignore` = A ∪ Codex + `.env` + `.streamlit/secrets.toml`.
+- No changes to A's or Codex's other files, so the **3 blocking breaks below are still present** on this branch (`python -m agents.anomaly` crashes). A and Codex should fix them **on `integration/day1`** (or on their branches and re-merge).
+- Get it: `git fetch origin && git checkout integration/day1`. Suggested: once the breaks are fixed, create `main` from this branch at the Day 1 freeze.
+- B's own work continues on `b/day1-scenarios-dashboard-advisor` and gets merged into `integration/day1` as it lands.
+
 ## Integration review: A + B + Codex (2026-12-07)
 
 Codex pushed `codex/platform` (`2c9429d`, C1–C3: schemas, `common/io.py`, fixtures, `features.py`, `detectors/metrics.py`, 31 tests). B trial-merged all three branches **locally only** (`local/integration-test`, not pushed), ran the full chain on the synthetic set, and tested every page.
