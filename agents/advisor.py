@@ -491,7 +491,7 @@ class RulesAdvisor:
         if not why_parts:
             why_parts.append(f"The {a['type']} was flagged by the `{a['detector']}` detector; no upstream incident or trigger event was found, so the cause is likely local to {svc}.")
         recs = self.t.get_recommendations(svc, limit=2)
-        todo = self._recs_text(recs) if recs else f"{_hint_for(a['type'])} *(heuristic: Recommendation Agent output not available yet)*"
+        todo = self._recs_text(recs) if recs else f"{_hint_for(metric or a['type'])} *(heuristic: Recommendation Agent output not available yet)*"
         conf = "High: anomaly, metric and trigger evidence agree." if trig and len(anoms) > 1 else \
             "Medium: anomaly evidence only." if not trig else "Medium: single anomaly with a plausible trigger."
         return Answer(_fmt(happening, " ".join(why_parts), todo, conf, evidence), "rules", evidence)
@@ -663,29 +663,47 @@ def resolve_model(key: str) -> str:
     return candidate_models(key)[0]
 
 
+_WORKING_MODEL: dict[str, str] = {}  # api key -> model that last answered (tried first next time)
+
+
 class GeminiAdvisor:
-    MAX_TURNS = 8
-    MAX_TOOL_CHARS = 8000
+    MAX_TURNS = 6
+    MAX_TOOL_CHARS = 6000
+    BUDGET_S = float(os.environ.get("ADVISOR_BUDGET_S", "75"))  # whole-answer time budget
 
     def __init__(self, tools: Tools, api_key: str, model: str | None = None):
         self.t, self.key = tools, api_key
         self.models = [model] if model else candidate_models(api_key)
         self.model = self.models[0]
         self.fns: dict[str, Callable[..., Any]] = {d["name"]: getattr(tools, d["name"]) for d in TOOL_DECLS}
+        self._deadline = 0.0
+
+    def _remaining(self) -> float:
+        left = self._deadline - time.time()
+        if left <= 3:
+            raise GeminiBusy(f"time budget of {self.BUDGET_S:.0f}s exhausted")
+        return left
 
     def answer(self, question: str, history: list[dict] | None = None) -> Answer:
-        """Try each candidate model; move on when one is overloaded (429/5xx) or not found (404)."""
+        """Try each candidate model (last working one first); move on when one is overloaded or missing."""
         errors = []
-        for m in self.models:
+        self._deadline = time.time() + self.BUDGET_S
+        sticky = _WORKING_MODEL.get(self.key)
+        order = ([sticky] if sticky in self.models else []) + [m for m in self.models if m != sticky]
+        last: Exception | None = None
+        for m in order:
             try:
                 ans = self._answer(question, history, m)
                 self.model = m
+                _WORKING_MODEL[self.key] = m
                 if errors:
                     ans.note = f"Fell back to {m} ({'; '.join(errors)})"
                 return ans
             except GeminiBusy as e:
                 errors.append(f"{m} busy")
                 last = e
+                if "budget" in str(e):
+                    break
             except GeminiError as e:
                 if "HTTP 404" in str(e):
                     errors.append(f"{m} not found")
@@ -697,8 +715,16 @@ class GeminiAdvisor:
     def _context(self) -> str:
         s = self.t.s
         avail = [n for n in ("anomalies", "incidents", "predictions", "recommendations", "events", "metrics") if s.has(n)]
+        missing = [n for n in ("incidents", "predictions", "recommendations") if n not in avail]
+        try:  # prefetched overview so the model needs fewer tool rounds
+            health = json.dumps(self.t.get_service_health(), default=str)[:1500]
+        except Exception:
+            health = "n/a"
         return (f"\nContext: selected log source = '{self.t.source}'. Services: {', '.join(s.services(self.t.source)) or 'unknown'}. "
-                f"Available outputs: {', '.join(avail) or 'none'}. Data is historical; 'now' means the end of the data.")
+                f"Available outputs: {', '.join(avail) or 'none'}"
+                + (f"; NOT yet available (don't call their tools): {', '.join(missing)}" if missing else "")
+                + f". Data is historical; 'now' means the end of the data.\nService health snapshot: {health}\n"
+                "Be efficient: usually 2-4 tool calls are enough. Request several tools in parallel in one turn.")
 
     def _answer(self, question: str, history: list[dict] | None, model: str) -> Answer:
         contents: list[dict] = []
@@ -718,7 +744,7 @@ class GeminiAdvisor:
                 body["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
                 contents.append({"role": "user", "parts": [{"text": "Stop calling tools. Write the final answer now in the required 5-section format using the evidence gathered."}]})
             t0 = time.time()
-            resp = _http("POST", url, self.key, body)
+            resp = _http("POST", url, self.key, body, timeout=int(min(40, self._remaining())), retries=1)
             _debug(f"{model} turn {turn + 1}: {time.time() - t0:.1f}s, usage={resp.get('usageMetadata', {}).get('totalTokenCount')}")
             cands = resp.get("candidates") or []
             if not cands:

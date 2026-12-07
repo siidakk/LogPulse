@@ -32,7 +32,7 @@ streamlit run app/Home.py
 | B4 Anomalies page | ✅ Done, **verified on A's real outputs** | `app/pages/3_Anomalies.py` |
 | B5 Real data + polish | ✅ Integrated with A's pipeline (see the integration log below); Codex's metric/traffic detectors still pending | |
 | B6 Advisor tools layer | ✅ Done (pulled forward from Day 2) | `agents/advisor.py` |
-| B7 Advisor brain: rules + **Gemini** + CLI | ✅ Rules verified on real outputs; Gemini key authenticates, live run see the log below | `agents/advisor.py` |
+| B7 Advisor brain: rules + **Gemini** + CLI | ✅ Rules verified on real outputs; ✅ **live Gemini answer obtained** (slow under Google overload; 75 s budget + rules fallback) | `agents/advisor.py` |
 | B8 Ask Advisor page | ✅ Done, verified on real outputs | `app/pages/8_Ask_Advisor.py` |
 | B9 Actions page + Home health from predictions | ⬜ Not started (Home tiles already switch to predictions when the file exists) | `app/pages/7_Actions.py` |
 | B10 Pitch, README, diagram | ⬜ Not started | |
@@ -152,6 +152,29 @@ Ran A's real chain (`run_day1_A.py` from branch `a/day1-ingest-detection`) on B'
 
 ---
 
+## Gemini live-test log (2026-12-07)
+
+The key authenticates (stored **only** in env vars, never in any file or commit). Models visible to the key: `gemini-3.8-flash`, `3.7-flash`, `3.6-flash`, `3.5-flash` (+ `2.5-flash` default).
+
+| Run | Outcome |
+|---|---|
+| 1 | `gemini-3.8-flash` → HTTP 503 "high demand". Added retries + model fallback. |
+| 2 | Model kept calling tools for 6 rounds without answering → forced a final answer on the last round (`toolConfig.functionCallingConfig.mode = NONE`). |
+| 3 | Read timeout not caught → timeouts now count as "busy" (retry, then next model). |
+| 4 | ✅ **Live answer** from `gemini-3.6-flash` (3.8 and 3.7 busy) after 13 tool calls over 7 rounds: correctly named the `bcrypt_cost 10→14` config change (deploy v1.9.0 at 20:58) as the cause of auth-service CPU at 99%, quoted the log line, and recommended reverting the cost/rolling back. **But it took several minutes** (overload retries + one 190 s round). |
+| 5 | After the speed fixes: all Flash models busy → hit the **75 s budget** → `auto` mode answered with rules (deploy trigger still found). Total 99 s. |
+
+**Speed/robustness fixes now in `agents/advisor.py`:**
+- Per-answer time budget `ADVISOR_BUDGET_S` (default 75 s). Past it, `auto` mode falls back to rules with a visible note.
+- The model that last answered is tried first (sticky per process: in Streamlit, only the first question pays the discovery cost).
+- 1 retry per call, ≤40 s per call; 429/5xx/timeouts move on to the next model.
+- Service-health snapshot + "which outputs don't exist yet" prefetched into the system prompt; the model is told 2–4 parallel tool calls usually suffice; max 6 rounds.
+- `ADVISOR_DEBUG=1` prints each round's latency and tool calls to stderr.
+
+**Demo advice:** Google's Flash models were overloaded during testing. For the demo, (a) pin a model that's responding: `$env:GEMINI_MODEL="gemini-3.6-flash"`; (b) warm up by asking one question before presenting; (c) if Gemini is slow on stage, switch the sidebar to **rules**. It gives the same 5-part answer offline and finds the same triggers.
+
+---
+
 ## Day 2 (pulled forward)
 
 ### Decision: the Advisor LLM is **Google Gemini** (team decision, 2026-12-07)
@@ -213,6 +236,8 @@ Sidebar: mode (auto / gemini / rules), key field (hidden if the env key is set),
 - Pages import `ui` (works under `streamlit run app/Home.py`, which puts `app/` on the path). When testing a single page with `AppTest`, add `app/` and the repo root to `sys.path` first.
 
 ## Open items / blockers
-- **Gemini key:** live-test with `python -m agents.advisor --mode gemini "summarise the logs"`, then rehearse the two demo questions in the UI.
+- ~~Gemini key live test~~ ✅ done (see the Gemini live-test log). Still to do: rehearse the demo questions in the UI with `GEMINI_MODEL` pinned.
+- Next for B: **B9 Actions page** (needs Codex's `recommendations.json` draft or fixture), **B10** pitch/README.
+- Waiting on Codex: `detectors/metrics.py` + `detectors/traffic.py` (Early Warnings; S1 classified benign), real `schemas.py`/`features.py`, fixtures, `pipeline.py`.
 - Waiting on Codex: `tests/fixtures/*`, `common/schemas.py`, `common/io.py`.
 - Waiting on A: `events.parquet`, `anomalies.json` (the dashboard degrades gracefully until then).
