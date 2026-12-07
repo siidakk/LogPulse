@@ -1,0 +1,137 @@
+[
+  {
+    "source": "synthetic",
+    "service": "auth-service",
+    "as_of": "2026-12-07T09:18:00Z",
+    "risk_score": 0.12,
+    "risk_level": "Low",
+    "predicted_failure_type": "cpu_saturation",
+    "eta_minutes": null,
+    "top_factors": [
+      {
+        "feature": "req_rate",
+        "value": 620.0,
+        "contribution": 0.12
+      },
+      {
+        "feature": "cpu_pct",
+        "value": 36.0,
+        "contribution": -0.45
+      },
+      {
+        "feature": "error_rate",
+        "value": 0.0,
+        "contribution": -0.56
+      }
+    ],
+    "confidence": 0.78
+  },
+  {
+    "source": "synthetic",
+    "service": "order-service",
+    "as_of": "2026-12-07T09:23:00Z",
+    "risk_score": 0.88,
+    "risk_level": "High",
+    "predicted_failure_type": "memory_exhaustion",
+    "eta_minutes": 11,
+    "top_factors": [
+      {
+        "feature": "mem_pct_slope_15",
+        "value": 1.5,
+        "contribution": 0.73
+      },
+      {
+        "feature": "mem_pct",
+        "value": 78.5,
+        "contribution": 0.32
+      },
+      {
+        "feature": "cpu_pct",
+        "value": 41.0,
+        "contribution": -0.09
+      }
+    ],
+    "confidence": 0.78
+  },
+  {
+    "source": "synthetic",
+    "service": "postgres-db",
+    "as_of": "2026-12-07T09:24:00Z",
+    "risk_score": 0.94,
+    "risk_level": "High",
+    "predicted_failure_type": "error_cascade",
+    "eta_minutes": 2,
+    "top_factors": [
+      {
+        "feature": "error_rate",
+        "value": 1.0,
+        "contribution": 0.73
+      },
+      {
+        "feature": "latency_p95_ms",
+        "value": 1200.0,
+        "contribution": 0.32
+      },
+      {
+        "feature": "req_rate",
+        "value": 98.0,
+        "contribution": -0.09
+      }
+    ],
+    "confidence": 0.78
+  },
+  {
+    "source": "synthetic",
+    "service": "api-gateway",
+    "as_of": "2026-12-07T09:26:00Z",
+    "risk_score": 0.61,
+    "risk_level": "Medium",
+    "predicted_failure_type": "error_cascade",
+    "eta_minutes": null,
+    "top_factors": [
+      {
+        "feature": "error_rate",
+        "value": 1.0,
+        "contribution": 0.73
+      },
+      {
+        "feature": "latency_p95_ms",
+        "value": 1200.0,
+        "contribution": 0.32
+      },
+      {
+        "feature": "req_rate",
+        "value": 104.0,
+        "contribution": -0.09
+      }
+    ],
+    "confidence": 0.78
+  },
+  {
+    "source": "synthetic",
+    "service": "payment-service",
+    "as_of": "2026-12-07T09:20:00Z",
+    "risk_score": 0.82,
+    "risk_level": "High",
+    "predicted_failure_type": "latency_degradation",
+    "eta_minutes": 12,
+    "top_factors": [
+      {
+        "feature": "latency_p95_ms",
+        "value": 420.0,
+        "contribution": 0.73
+      },
+      {
+        "feature": "latency_p95_ms_z_30",
+        "value": 108.59301227573182,
+        "contribution": 0.32
+      },
+      {
+        "feature": "req_rate",
+        "value": 110.0,
+        "contribution": -0.09
+      }
+    ],
+    "confidence": 0.78
+  }
+]

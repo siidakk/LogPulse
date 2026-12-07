@@ -1,0 +1,152 @@
+[
+  {
+    "id": "A1",
+    "source": "synthetic",
+    "service": "auth-service",
+    "ts_start": "2026-12-07T09:18:00Z",
+    "ts_end": "2026-12-07T09:19:00Z",
+    "type": "benign_traffic_spike",
+    "severity": "low",
+    "score": 0.12,
+    "detector": "traffic",
+    "evidence": {
+      "log_samples": [
+        "auth-service completed request 1018"
+      ],
+      "metrics": {
+        "cpu_pct": 36.0,
+        "mem_pct": 45.0,
+        "latency_p95_ms": 80.0,
+        "req_rate": 620.0,
+        "error_rate": 0.0
+      },
+      "window": "2026-12-07T09:18:00Z/2026-12-07T09:19:00Z"
+    },
+    "lead_time_min": null
+  },
+  {
+    "id": "A2",
+    "source": "synthetic",
+    "service": "order-service",
+    "ts_start": "2026-12-07T09:23:00Z",
+    "ts_end": "2026-12-07T09:24:00Z",
+    "type": "resource_trend",
+    "severity": "high",
+    "score": 0.9,
+    "detector": "trend",
+    "evidence": {
+      "log_samples": [
+        "order-service completed request 1023"
+      ],
+      "metrics": {
+        "cpu_pct": 41.0,
+        "mem_pct": 78.5,
+        "latency_p95_ms": 86.0,
+        "req_rate": 101.0,
+        "error_rate": 0.0
+      },
+      "window": "2026-12-07T09:23:00Z/2026-12-07T09:24:00Z"
+    },
+    "lead_time_min": 11
+  },
+  {
+    "id": "A3",
+    "source": "synthetic",
+    "service": "postgres-db",
+    "ts_start": "2026-12-07T09:24:00Z",
+    "ts_end": "2026-12-07T09:25:00Z",
+    "type": "error_spike",
+    "severity": "high",
+    "score": 0.99,
+    "detector": "threshold",
+    "evidence": {
+      "log_samples": [
+        "Connection pool exhausted"
+      ],
+      "metrics": {
+        "cpu_pct": 40.0,
+        "mem_pct": 47.0,
+        "latency_p95_ms": 1200.0,
+        "req_rate": 98.0,
+        "error_rate": 1.0
+      },
+      "window": "2026-12-07T09:24:00Z/2026-12-07T09:25:00Z"
+    },
+    "lead_time_min": 2
+  },
+  {
+    "id": "A4",
+    "source": "synthetic",
+    "service": "order-service",
+    "ts_start": "2026-12-07T09:25:00Z",
+    "ts_end": "2026-12-07T09:26:00Z",
+    "type": "error_spike",
+    "severity": "high",
+    "score": 0.93,
+    "detector": "threshold",
+    "evidence": {
+      "log_samples": [
+        "Database connection timed out"
+      ],
+      "metrics": {
+        "cpu_pct": 44.0,
+        "mem_pct": 81.5,
+        "latency_p95_ms": 1200.0,
+        "req_rate": 95.0,
+        "error_rate": 1.0
+      },
+      "window": "2026-12-07T09:25:00Z/2026-12-07T09:26:00Z"
+    },
+    "lead_time_min": 1
+  },
+  {
+    "id": "A5",
+    "source": "synthetic",
+    "service": "api-gateway",
+    "ts_start": "2026-12-07T09:26:00Z",
+    "ts_end": "2026-12-07T09:27:00Z",
+    "type": "error_spike",
+    "severity": "high",
+    "score": 0.89,
+    "detector": "threshold",
+    "evidence": {
+      "log_samples": [
+        "Order endpoint returned 503"
+      ],
+      "metrics": {
+        "cpu_pct": 46.0,
+        "mem_pct": 51.0,
+        "latency_p95_ms": 1200.0,
+        "req_rate": 104.0,
+        "error_rate": 1.0
+      },
+      "window": "2026-12-07T09:26:00Z/2026-12-07T09:27:00Z"
+    },
+    "lead_time_min": 0
+  },
+  {
+    "id": "A6",
+    "source": "synthetic",
+    "service": "payment-service",
+    "ts_start": "2026-12-07T09:20:00Z",
+    "ts_end": "2026-12-07T09:21:00Z",
+    "type": "latency_spike",
+    "severity": "high",
+    "score": 0.88,
+    "detector": "zscore",
+    "evidence": {
+      "log_samples": [
+        "payment-service completed request 1020"
+      ],
+      "metrics": {
+        "cpu_pct": 51.0,
+        "mem_pct": 51.0,
+        "latency_p95_ms": 420.0,
+        "req_rate": 110.0,
+        "error_rate": 0.0
+      },
+      "window": "2026-12-07T09:20:00Z/2026-12-07T09:21:00Z"
+    },
+    "lead_time_min": 12
+  }
+]
