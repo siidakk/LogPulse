@@ -40,6 +40,15 @@ streamlit run app/Home.py
 
 ---
 
+## Early Warnings on real labelled logs: PR #2 (`b/early-warnings-bgl`, 2026-12-07)
+
+The user asked for Early Warnings to work on a real dataset, not only synthetic. **BGL** labels every raw line (`-` = normal, otherwise alert), so B extended `app/pages/4_Early_Warnings.py` (Codex's page; delivered as a PR for review):
+- alert lines on one service < 30 min apart = one episode → **143 alert lines → 42 episodes**
+- **caught** = alarm on that service from 60 min before onset (never reaching into the previous episode) to 5 min after; **early** = ≥ 1 min before
+- **result: 25/42 caught** (RAS KERNEL 21/21, RAS APP 4/21), **0 early**: the 2k sample is ~1 line every 2.5 h over 7 months, so there are no precursors to see. 50 of 134 BGL alarms have no alert nearby.
+- HDFS / OpenStack 2k samples have **no labels** (checked in logpai/loghub), so the page says so instead of inventing lead times. Synthetic view unchanged.
+- **Suggestion for A:** most misses are single `ciod: … Link has been severed` lines; a rule for known-bad templates would catch them.
+
 ## Review of `main` (`3bd3241`, 2026-12-07)
 
 The team merged everything into `main` and closed the Day 1 gaps: traffic classifier, noise filter, CPU/mem baselines, Early Warnings page, `pipeline.py`, plus the fixes B asked for (HDFS service names match `services.yaml`; synthetic `status` → `HTTP_5xx` error codes; the 3 anomaly-merge breaks). B pulled `main` locally and ran it from scratch, with no adapter.
