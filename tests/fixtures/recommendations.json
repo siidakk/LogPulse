@@ -1,0 +1,73 @@
+[
+  {
+    "id": "R1",
+    "target": "postgres-db",
+    "action": "Restore database pool capacity",
+    "steps": [
+      "Review long-running queries",
+      "Increase pool capacity within database limits",
+      "Enable an upstream circuit breaker"
+    ],
+    "rationale": "Pool exhaustion on postgres-db preceded order timeouts and HTTP 503 responses.",
+    "evidence_refs": [
+      "I3",
+      "A3",
+      "A4",
+      "A5"
+    ],
+    "confidence": 0.87,
+    "expected_impact": "Restore order requests",
+    "est_recovery_min": 15,
+    "priority": 1
+  },
+  {
+    "id": "R2",
+    "target": "order-service",
+    "action": "Schedule a rolling restart",
+    "steps": [
+      "Capture a heap dump",
+      "Restart one replica at a time"
+    ],
+    "rationale": "Memory is rising by 1.5 percentage points per minute.",
+    "evidence_refs": [
+      "A2"
+    ],
+    "confidence": 0.8,
+    "expected_impact": "Avoid worker exhaustion",
+    "est_recovery_min": 5,
+    "priority": 2
+  },
+  {
+    "id": "R3",
+    "target": "payment-service",
+    "action": "Check payment provider latency",
+    "steps": [
+      "Check dependency health",
+      "Apply retry backoff"
+    ],
+    "rationale": "Payment latency rose to 420 ms.",
+    "evidence_refs": [
+      "A6"
+    ],
+    "confidence": 0.74,
+    "expected_impact": "Reduce payment timeouts",
+    "est_recovery_min": 10,
+    "priority": 3
+  },
+  {
+    "id": "R4",
+    "target": "auth-service",
+    "action": "Monitor traffic",
+    "steps": [
+      "Watch error rate and latency"
+    ],
+    "rationale": "Request volume increased without errors or slow responses.",
+    "evidence_refs": [
+      "A1"
+    ],
+    "confidence": 0.9,
+    "expected_impact": "Avoid unnecessary intervention",
+    "est_recovery_min": null,
+    "priority": 4
+  }
+]

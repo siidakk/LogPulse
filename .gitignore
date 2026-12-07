@@ -4,3 +4,7 @@ __pycache__/
 data/
 outputs/
 .ipynb_checkpoints/
+/data/processed/
+/outputs/
+*.py[cod]
+.pytest_cache/

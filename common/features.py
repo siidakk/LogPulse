@@ -1,88 +1,138 @@
-"""STAND-IN for Codex's common/features.py (owner: Codex).
-
-Builds data/processed/windows.parquet from events.parquet so A's detectors can
-run before Codex's real feature builder lands. Replace with Codex's version.
-
-Run:  python -m common.features
-"""
-from __future__ import annotations
-
-from pathlib import Path
+"""Build the per-source, per-service feature table used by LogSentinel."""
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
-EVENTS = ROOT / "data" / "processed" / "events.parquet"
-WINDOWS = ROOT / "data" / "processed" / "windows.parquet"
+from common import io
 
-ROLL_COLS = ["log_count", "error_count", "error_rate"]
-
-
-def _robust_z(s: pd.Series, n: int = 30) -> pd.Series:
-    """How far is this value from the median of the previous n windows,
-    measured in MAD units (a spike-resistant version of standard deviation)."""
-    prev = s.shift(1)
-    med = prev.rolling(n, min_periods=5).median()
-    mad = (prev - med).abs().rolling(n, min_periods=5).median()
-    denom = 1.4826 * mad
-    std = prev.rolling(n, min_periods=5).std()
-    denom = denom.where(denom > 0, std)          # MAD can be 0 when values repeat
-    z = (s - med) / denom.replace(0, np.nan)
-    return z.fillna(0.0)
+SERIES = ["source", "service"]
+KEYS = [*SERIES, "window_start"]
+COUNTS = ["log_count", "error_count", "warn_count", "fatal_count",
+          "unique_templates", "new_templates"]
+METRICS = ["cpu_pct", "mem_pct", "req_rate"]
+FEATURES = [*COUNTS[:4], "error_rate", *COUNTS[4:], "latency_mean_ms",
+            "latency_p95_ms", *METRICS]
+SUFFIXES = ["roll_mean_15", "slope_15", "z_30"]
+COLUMNS = KEYS + FEATURES + [f"{f}_{s}" for f in FEATURES for s in SUFFIXES]
 
 
-def _slope(s: pd.Series, n: int = 15) -> pd.Series:
-    """Average change per window over the last n windows (is it trending up?)."""
-    return s.diff().rolling(n, min_periods=2).mean().fillna(0.0)
-
-
-def build_windows(events: pd.DataFrame) -> pd.DataFrame:
-    ev = events.copy()
-    ev["window_start"] = ev["ts"].dt.floor("min")
-    ev["is_error"] = ev["level"].isin(["ERROR", "FATAL"])
-    ev["is_warn"] = ev["level"].eq("WARN")
-    ev["is_fatal"] = ev["level"].eq("FATAL")
-
-    # A template is "new" in the window where it first appears for that source.
-    first_seen = ev.groupby(["source", "template"])["window_start"].transform("min")
-    ev["is_new_template"] = ev["window_start"].eq(first_seen)
-
-    g = ev.groupby(["source", "service", "window_start"])
-    w = g.agg(
-        log_count=("message", "size"),
-        error_count=("is_error", "sum"),
-        warn_count=("is_warn", "sum"),
-        fatal_count=("is_fatal", "sum"),
-        unique_templates=("event_id", "nunique"),
-        latency_p95_ms=("latency_ms", lambda x: x.quantile(0.95) if x.notna().any() else np.nan),
-    ).reset_index()
-    new_t = (
-        ev[ev["is_new_template"]]
-        .groupby(["source", "service", "window_start"])["template"].nunique()
-        .rename("new_templates")
+def _aggregate(events: pd.DataFrame, freq: str) -> pd.DataFrame:
+    """Count distinct templates in each bucket and in their first source bucket."""
+    logs = events.copy()
+    logs["window_start"] = pd.to_datetime(logs["ts"], utc=True).dt.floor(freq)
+    first = logs.groupby(["source", "template"], observed=True)["window_start"].transform("min")
+    logs["new"] = logs["template"].where(logs["window_start"].eq(first))
+    logs["error"] = logs["level"].isin(["ERROR", "FATAL"])
+    logs["warning"] = logs["level"].eq("WARN")
+    logs["fatal"] = logs["level"].eq("FATAL")
+    logs["latency_ms"] = pd.to_numeric(logs["latency_ms"]).astype(float)
+    groups = logs.groupby(KEYS, observed=True)
+    counts = groups.agg(
+        log_count=("level", "size"),
+        error_count=("error", "sum"),
+        warn_count=("warning", "sum"),
+        fatal_count=("fatal", "sum"),
+        unique_templates=("template", "nunique"),
+        new_templates=("new", "nunique"),
+        latency_mean_ms=("latency_ms", "mean"),
     )
-    w = w.merge(new_t, on=["source", "service", "window_start"], how="left")
-    w["new_templates"] = w["new_templates"].fillna(0).astype(int)
-    w["error_rate"] = w["error_count"] / w["log_count"]
+    counts["latency_p95_ms"] = groups["latency_ms"].quantile(0.95)
+    return counts.reset_index()
 
-    # Only non-empty windows are kept (BGL's 2k sample spans 7 months).
-    w = w.sort_values(["source", "service", "window_start"]).reset_index(drop=True)
-    grp = w.groupby(["source", "service"], group_keys=False)
-    for c in ROLL_COLS:
-        w[f"{c}_roll_mean_15"] = grp[c].transform(lambda s: s.rolling(15, min_periods=1).mean())
-        w[f"{c}_slope_15"] = grp[c].transform(_slope)
-        w[f"{c}_z_30"] = grp[c].transform(_robust_z)
-    return w
+
+def _fill_gaps(counts: pd.DataFrame, freq: str) -> pd.DataFrame:
+    """Only expand the observed time span of each individual service."""
+    parts = []
+    for (source, service), rows in counts.groupby(SERIES, observed=True):
+        times = rows["window_start"]
+        index = pd.date_range(times.min(), times.max(), freq=freq, name="window_start")
+        part = rows.set_index("window_start").reindex(index)
+        part["source"], part["service"] = source, service
+        parts.append(part.reset_index())
+    windows = pd.concat(parts, ignore_index=True)
+    windows[COUNTS] = windows[COUNTS].fillna(0).astype("int64")
+    windows["error_rate"] = windows["error_count"] / windows["log_count"].clip(lower=1)
+    return windows
+
+
+def _join_metrics(windows: pd.DataFrame, metrics: pd.DataFrame | None, freq: str) -> pd.DataFrame:
+    if metrics is None or metrics.empty:
+        windows[METRICS] = np.nan
+        return windows
+
+    # Keep the log-derived error fraction and use measured p95 where available.
+    measurements = metrics[SERIES + METRICS + ["latency_p95_ms"]].copy()
+    measurements["window_start"] = pd.to_datetime(metrics["ts"], utc=True).dt.floor(freq)
+    if pd.tseries.frequencies.to_offset(freq) > pd.offsets.Minute():
+        measurements = measurements.groupby(KEYS, as_index=False, observed=True).mean()
+    joined = windows.merge(measurements, on=KEYS, how="left", validate="one_to_one",
+                           suffixes=("", "_metric"))
+    joined["latency_p95_ms"] = joined.pop("latency_p95_ms_metric").fillna(joined["latency_p95_ms"])
+    return joined
+
+
+def _robust_z(series: pd.Series) -> np.ndarray:
+    """Use each trailing window's own median, ignoring missing measurements."""
+    values = series.to_numpy(dtype=float, na_value=np.nan)
+    scores = np.full(len(values), np.nan)
+    history = series.rolling(30, min_periods=10)
+    # Constant windows have zero MAD. Skip them cheaply on sparse Loghub timelines.
+    eligible = (history.max() > history.min()) & series.notna()
+    indices = np.flatnonzero(eligible)
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(values, (29, 0),
+                                                              constant_values=np.nan), 30)
+    # Bound the memory needed for the median and absolute-deviation arrays.
+    for start in range(0, len(indices), 8192):
+        end = indices[start:start + 8192]
+        sample = windows[end]
+        median = np.nanmedian(sample, axis=1)
+        mad = np.nanmedian(np.abs(sample - median[:, None]), axis=1)
+        valid = mad > 0
+        scores[end[valid]] = (values[end[valid]] - median[valid]) / (1.4826 * mad[valid])
+    return scores
+
+
+def _rolling(rows: pd.DataFrame) -> pd.DataFrame:
+    # For x = 0..14, centering x makes the fitted intercept drop out of the slope.
+    x = np.arange(15) - 7
+    derived = {}
+    for name in FEATURES:
+        series = rows[name]
+        values = series.to_numpy(dtype=float, na_value=np.nan)
+        slope = np.full(len(rows), np.nan)
+        if len(rows) >= 15:
+            history = np.lib.stride_tricks.sliding_window_view(values, 15)
+            slope[14:] = (history @ x) / (x @ x)
+        derived[f"{name}_roll_mean_15"] = series.rolling(15).mean()
+        derived[f"{name}_slope_15"] = slope
+        derived[f"{name}_z_30"] = _robust_z(series)
+    return pd.concat([rows, pd.DataFrame(derived, index=rows.index)], axis=1)
+
+
+def build_windows(events: pd.DataFrame, metrics: pd.DataFrame | None = None,
+                  freq: str = "1min") -> pd.DataFrame:
+    """Build UTC windows from logs, including quiet minutes between observed events.
+
+    Higher-frequency metric samples in a wider bucket are averaged. Slopes are
+    expressed per bucket. A zero MAD or insufficient history leaves a missing score.
+    """
+    if events.empty:
+        return pd.DataFrame(columns=COLUMNS)
+    windows = _fill_gaps(_aggregate(events, freq), freq)
+    windows = _join_metrics(windows, metrics, freq)
+    parts = [_rolling(rows) for _, rows in windows.groupby(SERIES, observed=True)]
+    return pd.concat(parts, ignore_index=True)[COLUMNS]
 
 
 def main() -> None:
-    events = pd.read_parquet(EVENTS)
-    w = build_windows(events)
-    WINDOWS.parent.mkdir(parents=True, exist_ok=True)
-    w.to_parquet(WINDOWS, index=False)
-    print(f"[features] {len(w):,} windows -> {WINDOWS.relative_to(ROOT)}")
-    print(w.groupby("source").size().to_string())
+    if not io.PATHS["events"].is_file():
+        raise SystemExit(f"Missing input: {io.PATHS['events']}. Run ingestion first.")
+    metrics = io.read_metrics() if io.PATHS["metrics"].is_file() else None
+    windows = build_windows(io.read_events(), metrics)
+    path = io.PATHS["windows"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    windows.to_parquet(path, index=False)
+    print(f"Wrote {len(windows):,} windows to {path}")
 
 
 if __name__ == "__main__":

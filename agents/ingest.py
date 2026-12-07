@@ -88,7 +88,8 @@ def parse_hdfs(line: str) -> Optional[dict]:
         return None
     comp = m["component"]
     # NameNode-side classes vs DataNode-side classes
-    service = "NameNode" if any(k in comp for k in ("FSNamesystem", "NameNode", "StateChange")) else "DataNode"
+    # Names match config/services.yaml (B): dfs.NameNode / dfs.DataNode
+    service = "dfs.NameNode" if any(k in comp for k in ("FSNamesystem", "NameNode", "StateChange")) else "dfs.DataNode"
     blk = RE_BLOCK.search(m["msg"])
     return {
         "ts": pd.to_datetime(m["date"] + m["time"], format="%y%m%d%H%M%S", utc=True),
@@ -145,7 +146,8 @@ def parse_synthetic_record(rec: dict) -> Optional[dict]:
         "entity_id": rec.get("entity_id") or rec.get("trace_id") or rec.get("request_id"),
         "latency_ms": rec.get("latency_ms"),
         "label": rec.get("label"),
-        "error_code": rec.get("error_code"),
+        "error_code": rec.get("error_code") or (
+            f"HTTP_{int(rec['status'])}" if rec.get("status") and int(rec["status"]) >= 400 else None),
     }
 
 

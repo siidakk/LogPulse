@@ -13,6 +13,8 @@ from sklearn.ensemble import IsolationForest
 THRESHOLD_MIN_RATE = 0.05      # at least 5% of lines in the minute are errors
 THRESHOLD_MULT = 3.0           # ... and at least 3x the service's normal error rate
 Z_LIMIT = 3.0                  # more than 3 "normal wobbles" away from typical
+VOLUME_Z_LIMIT = 4.0           # log volume is naturally bursty, so it needs a bigger jump
+MIN_ERRORS = 2                 # one stray error line is not a spike (unless it is FATAL)
 IFOREST_CONTAMINATION = 0.02   # flag the 2% most isolated windows
 NEW_TEMPLATE_WARMUP = 0.20     # templates first seen after the first 20% of time are "new"
 RARE_TEMPLATE_FREQ = 0.001     # or seen in < 0.1% of a source's lines
@@ -32,7 +34,7 @@ def _hit(row: pd.Series, type_: str, detector: str, score: float, details: dict)
 
 def baselines(windows: pd.DataFrame) -> pd.DataFrame:
     """What 'normal' looks like per service: median and p95 per minute."""
-    g = windows.groupby(["source", "service"])
+    g = windows[windows["log_count"] > 0].groupby(["source", "service"])
     b = g.agg(
         windows=("log_count", "size"),
         log_count_median=("log_count", "median"),
@@ -48,10 +50,12 @@ def baselines(windows: pd.DataFrame) -> pd.DataFrame:
 # --- 1. Threshold ----------------------------------------------------------
 def detect_threshold(windows: pd.DataFrame) -> list[dict]:
     """error_rate > max(5%, 3 x the service's median error rate) -> error_spike."""
-    base = windows.groupby(["source", "service"])["error_rate"].transform("median")
+    active_rate = windows["error_rate"].where(windows["log_count"] > 0)
+    base = active_rate.groupby([windows["source"], windows["service"]]).transform("median").fillna(0)
     limit = np.maximum(THRESHOLD_MIN_RATE, THRESHOLD_MULT * base)
     hits = []
-    for idx in windows.index[windows["error_rate"] > limit]:
+    enough = (windows["error_count"] >= MIN_ERRORS) | (windows["fatal_count"] > 0)
+    for idx in windows.index[(windows["error_rate"] > limit) & enough]:
         r = windows.loc[idx]
         score = 0.5 + 0.5 * min(1.0, (r["error_rate"] - limit[idx]) / max(limit[idx], 1e-9))
         hits.append(_hit(r, "error_spike", "threshold", score, {
@@ -68,10 +72,11 @@ def detect_zscore(windows: pd.DataFrame) -> list[dict]:
     """|z| > 3 on log volume -> volume_spike; z > 3 on errors -> error_spike.
     z is computed against the previous 30 windows using median/MAD (see common/features.py)."""
     hits = []
-    checks = [("log_count", "volume_spike", True), ("error_count", "error_spike", False)]
-    for col, type_, two_sided in checks:
+    checks = [("log_count", "volume_spike", True, VOLUME_Z_LIMIT),
+              ("error_count", "error_spike", False, Z_LIMIT)]
+    for col, type_, two_sided, lim in checks:
         z = windows[f"{col}_z_30"]
-        mask = z.abs() > Z_LIMIT if two_sided else z > Z_LIMIT
+        mask = z.abs() > lim if two_sided else z > lim
         for idx in windows.index[mask]:
             r = windows.loc[idx]
             hits.append(_hit(r, type_, "zscore", min(1.0, abs(z[idx]) / 10), {
@@ -86,7 +91,8 @@ def detect_iforest(windows: pd.DataFrame) -> list[dict]:
     """Per source, an Isolation Forest looks at all window features together.
     Points that are isolated in very few random splits are unusual."""
     hits = []
-    for source, w in windows.groupby("source"):
+    active = windows[windows["log_count"] > 0]          # skip gap-filled quiet minutes
+    for source, w in active.groupby("source"):
         if len(w) < 30:
             continue
         X = w[IFOREST_FEATURES].astype(float).fillna(0)

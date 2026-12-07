@@ -1,52 +1,69 @@
 """Agent 2: Log Analysis / Anomaly (owner: A; metric + traffic detectors by Codex)
 
-1. Run all detectors (A's log detectors + Codex's metric/traffic detectors if present)
+1. Run all detectors (A's log detectors + Codex's metric/traffic detectors)
 2. Drop error/volume spikes that the traffic classifier calls benign
 3. Merge back-to-back hits of the same service + type into one anomaly
 4. Give each anomaly a severity
 5. Attach evidence (real log lines, numbers, time window)
-6. Write outputs/anomalies.json
+6. Validate against the shared contract and write outputs/anomalies.json
 
 Run:  python -m agents.anomaly
 """
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import math
+from typing import Any
 
 import pandas as pd
 
 from agents.detectors import logs as log_detectors
+from common.io import PATHS, write_json
 from common.schemas import Anomaly
 
-ROOT = Path(__file__).resolve().parents[1]
-EVENTS = ROOT / "data" / "processed" / "events.parquet"
-WINDOWS = ROOT / "data" / "processed" / "windows.parquet"
-TRUTH = ROOT / "data" / "raw" / "synthetic" / "incident_truth.json"
-OUT = ROOT / "outputs" / "anomalies.json"
-
 MERGE_GAP = pd.Timedelta(minutes=2)   # hits closer than this are the same anomaly
+LEAD_WINDOW_MIN = 120                 # an anomaly up to 2 h before a failure counts as an early warning
 LEVEL_ORDER = {"FATAL": 0, "ERROR": 1, "WARN": 2, "INFO": 3, "DEBUG": 4}
 
 
+def _num(v: Any) -> float | None:
+    """Contract rule: evidence.metrics holds numbers only (no NaN, no text)."""
+    if isinstance(v, bool):
+        return float(v)
+    if isinstance(v, (int, float)) and math.isfinite(v):
+        return round(float(v), 4)
+    return None
+
+
 # ---------------------------------------------------------------------------
-# Codex's detectors are optional: the pipeline still runs without them.
-# Expected interface (agreed with Codex):
-#   agents.detectors.metrics.detect(windows) -> list[hit dict]   (same shape as logs.py)
-#   agents.detectors.traffic.classify(windows) -> list[hit dict] with type="benign_traffic_spike"
+# Codex's detectors. They return contract Anomaly objects; we turn them into
+# the same "hit" shape our log detectors use, so everything merges together.
+# Missing or not-yet-written modules are skipped, so the pipeline never breaks.
 # ---------------------------------------------------------------------------
+def _anomaly_to_hit(a: Anomaly) -> dict:
+    return {
+        "source": a.source, "service": a.service,
+        "window_start": pd.Timestamp(a.ts_start), "type": a.type,
+        "detector": a.detector, "score": float(min(max(a.score, 0), 1)),
+        "details": dict(a.evidence.metrics),
+    }
+
+
 def codex_hits(windows: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     metric, benign = [], []
     try:
-        from agents.detectors import metrics  # type: ignore
-        metric = metrics.detect(windows)
-    except ImportError:
-        print("[anomaly] metric detectors not available yet (Codex), skipping")
+        from agents.detectors import metrics
+        metric = [_anomaly_to_hit(a) for a in metrics.detect(windows)]
+    except (ImportError, AttributeError) as e:
+        print(f"[anomaly] metric detectors unavailable ({e.__class__.__name__}), skipping")
     try:
-        from agents.detectors import traffic  # type: ignore
-        benign = traffic.classify(windows)
-    except ImportError:
-        print("[anomaly] traffic classifier not available yet (Codex), skipping")
+        from agents.detectors import traffic
+        classify = getattr(traffic, "classify", None)
+        if classify is None:
+            raise AttributeError("traffic.classify")
+        benign = [_anomaly_to_hit(a) if isinstance(a, Anomaly) else a for a in classify(windows)]
+    except (ImportError, AttributeError) as e:
+        print(f"[anomaly] traffic classifier unavailable ({e.__class__.__name__}), skipping")
     return metric, benign
 
 
@@ -91,6 +108,19 @@ def severity(a: dict, fatal_in_window: bool) -> str:
     return "low"
 
 
+def _flatten(details: dict) -> dict[str, float | None]:
+    """Keep numeric detector details; nested dicts (e.g. iforest's top features) are flattened."""
+    out: dict[str, float | None] = {}
+    for k, v in details.items():
+        if isinstance(v, dict):
+            for kk, vv in v.items():
+                if _num(vv) is not None:
+                    out[f"{k}.{kk}"] = _num(vv)
+        elif _num(v) is not None:
+            out[k] = _num(v)
+    return out
+
+
 def evidence(a: dict, events: pd.DataFrame, windows: pd.DataFrame) -> tuple[dict, bool]:
     ev = events[(events["source"] == a["source"]) & (events["service"] == a["service"])
                 & (events["ts"] >= a["ts_start"]) & (events["ts"] < a["ts_end"])]
@@ -98,43 +128,50 @@ def evidence(a: dict, events: pd.DataFrame, windows: pd.DataFrame) -> tuple[dict
     samples = [f"{r.ts:%Y-%m-%d %H:%M:%S} {r.level} {r.message[:300]}" for r in ev.head(5).itertuples()]
     win = windows[(windows["source"] == a["source"]) & (windows["service"] == a["service"])
                   & (windows["window_start"] >= a["ts_start"]) & (windows["window_start"] < a["ts_end"])]
-    metrics = {
-        "log_count": int(win["log_count"].sum()),
-        "error_count": int(win["error_count"].sum()),
+    logs, errs = int(win["log_count"].sum()), int(win["error_count"].sum())
+    metrics: dict[str, float | None] = {
+        "log_count": logs, "error_count": errs,
         "fatal_count": int(win["fatal_count"].sum()),
-        "error_rate": round(float(win["error_count"].sum() / max(win["log_count"].sum(), 1)), 3),
-        "detectors_fired": a["detectors_fired"],
-        "detector_details": a["details"],
+        "error_rate": round(errs / max(logs, 1), 3),
+        "n_detectors": len(a["detectors_fired"]),
     }
-    if "latency_p95_ms" in win and win["latency_p95_ms"].notna().any():
-        metrics["latency_p95_ms"] = round(float(win["latency_p95_ms"].max()), 1)
+    for d in a["detectors_fired"]:
+        metrics[f"detector.{d}"] = 1.0                 # which detectors agreed
+    for col in ("latency_p95_ms", "cpu_pct", "mem_pct", "req_rate"):
+        if col in win and win[col].notna().any():
+            metrics[col] = _num(float(win[col].max()))
+    metrics.update(_flatten(a["details"]))
     window = f"{a['ts_start']:%Y-%m-%d %H:%M} -> {a['ts_end']:%H:%M} UTC"
     return {"log_samples": samples, "metrics": metrics, "window": window}, metrics["fatal_count"] > 0
 
 
 def add_lead_times(anoms: list[dict]) -> None:
     """For synthetic scenarios with a known failure time: minutes we warned early."""
-    if not TRUTH.exists():
+    path = PATHS["raw"] / "synthetic" / "incident_truth.json"
+    if not path.exists():
         return
-    truth = json.loads(TRUTH.read_text())
+    truth = json.loads(path.read_text(encoding="utf-8"))
     scenarios = truth if isinstance(truth, list) else truth.get("scenarios", [])
     for sc in scenarios:
-        if not sc.get("failure_ts"):
+        if not sc.get("failure_ts") or sc.get("is_incident") is False:
             continue
-        fail = pd.Timestamp(sc["failure_ts"], tz="UTC") if pd.Timestamp(sc["failure_ts"]).tzinfo is None \
-            else pd.Timestamp(sc["failure_ts"])
-        services = set(sc.get("affected_services", [])) | {sc.get("root_service")}
+        fail = pd.to_datetime(sc["failure_ts"], utc=True)
+        # Only anomalies inside the scenario's own window count (5 min slack for breadcrumbs).
+        start = (pd.to_datetime(sc["start_ts"], utc=True) - pd.Timedelta(minutes=5)
+                 if sc.get("start_ts") else fail - pd.Timedelta(minutes=LEAD_WINDOW_MIN))
+        services = set(sc.get("affected_services") or []) | {sc.get("root_service")}
         for a in anoms:
-            if a["source"] == "synthetic" and a["service"] in services:
-                lead = (fail - pd.Timestamp(a["ts_start"])).total_seconds() / 60
-                if 0 <= lead <= 120:
+            if a["source"] == "synthetic" and a["service"] in services and a["type"] != "benign_traffic_spike":
+                t = pd.Timestamp(a["ts_start"])
+                lead = (fail - t).total_seconds() / 60
+                if start <= t <= fail and lead <= LEAD_WINDOW_MIN:
                     a["lead_time_min"] = round(lead, 1)
 
 
 def run() -> list[dict]:
-    events = pd.read_parquet(EVENTS)
-    if WINDOWS.exists():
-        windows = pd.read_parquet(WINDOWS)
+    events = pd.read_parquet(PATHS["events"])
+    if PATHS["windows"].exists():
+        windows = pd.read_parquet(PATHS["windows"])
     else:
         from common.features import build_windows
         windows = build_windows(events)
@@ -142,8 +179,8 @@ def run() -> list[dict]:
 
     hits = log_detectors.run_all(windows, events)
     metric, benign = codex_hits(windows)
+    print(f"[anomaly] log hits: {len(hits)}  metric hits: {len(metric)}  benign windows: {len(benign)}")
     hits = drop_benign(hits + metric, benign)
-    print(f"[anomaly] raw hits: {len(hits)}  (benign traffic windows: {len(benign)})")
 
     merged = merge_hits(hits) + merge_hits(benign)   # benign ones are kept for the UI, low severity
     out = []
@@ -159,15 +196,14 @@ def run() -> list[dict]:
     for i, a in enumerate(out, 1):
         a["id"] = f"ANOM-{i:04d}"
     add_lead_times(out)
-    return [Anomaly(**a).model_dump() for a in out]   # validate against the contract
+    return out
 
 
 def main() -> None:
     anoms = run()
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(anoms, indent=2, default=str))
+    write_json("anomalies", anoms, Anomaly)       # validates every row against the contract
     df = pd.DataFrame(anoms)
-    print(f"[anomaly] wrote {len(anoms)} anomalies -> {OUT.relative_to(ROOT)}")
+    print(f"[anomaly] wrote {len(anoms)} anomalies -> outputs/anomalies.json")
     if not df.empty:
         print(pd.crosstab(df["source"], df["type"]).to_string())
         print(pd.crosstab(df["source"], df["severity"]).to_string())

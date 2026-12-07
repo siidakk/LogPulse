@@ -1,0 +1,74 @@
+[
+  {
+    "incident_id": "I3",
+    "source": "synthetic",
+    "ts_start": "2026-12-07T09:24:00Z",
+    "ts_end": "2026-12-07T09:27:00Z",
+    "root_service": "postgres-db",
+    "root_cause_hypothesis": "The postgres-db pool ran out of connections. Order queries timed out and the gateway returned 503.",
+    "affected_services": [
+      "postgres-db",
+      "order-service",
+      "api-gateway"
+    ],
+    "anomaly_ids": [
+      "A3",
+      "A4",
+      "A5"
+    ],
+    "timeline": [
+      {
+        "ts": "2026-12-07T09:24:00Z",
+        "service": "postgres-db",
+        "event": "Connection pool exhausted",
+        "ref": "A3"
+      },
+      {
+        "ts": "2026-12-07T09:25:00Z",
+        "service": "order-service",
+        "event": "Database connection timed out",
+        "ref": "A4"
+      },
+      {
+        "ts": "2026-12-07T09:26:00Z",
+        "service": "api-gateway",
+        "event": "Order endpoint returned 503",
+        "ref": "A5"
+      }
+    ],
+    "graph": {
+      "nodes": [
+        {
+          "id": "postgres-db",
+          "type": "service",
+          "label": "postgres-db"
+        },
+        {
+          "id": "order-service",
+          "type": "service",
+          "label": "order-service"
+        },
+        {
+          "id": "api-gateway",
+          "type": "service",
+          "label": "api-gateway"
+        }
+      ],
+      "edges": [
+        {
+          "src": "postgres-db",
+          "dst": "order-service",
+          "kind": "propagates_to",
+          "weight": 0.95
+        },
+        {
+          "src": "order-service",
+          "dst": "api-gateway",
+          "kind": "propagates_to",
+          "weight": 0.87
+        }
+      ]
+    },
+    "confidence": 0.93
+  }
+]

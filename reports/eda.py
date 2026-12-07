@@ -50,7 +50,8 @@ def risky_keyword_counts(events: pd.DataFrame) -> pd.DataFrame:
 
 
 def service_baselines(windows: pd.DataFrame) -> pd.DataFrame:
-    """Median = a typical minute. p95 = a busy-but-normal minute."""
+    """Median = a typical active minute. p95 = a busy-but-normal minute."""
+    windows = windows[windows["log_count"] > 0]          # ignore gap-filled quiet minutes
     g = windows.groupby(["source", "service"])
     b = g.agg(
         active_minutes=("log_count", "size"),

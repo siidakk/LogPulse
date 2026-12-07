@@ -76,16 +76,19 @@ def md_table(df: pd.DataFrame) -> str:
 
 
 def why(a: dict) -> str:
-    d = a["evidence"]["metrics"].get("detector_details", {})
-    if a["detector"] == "threshold":
+    d = a["evidence"]["metrics"]
+    if a["detector"] == "threshold" and "limit" in d:
         return f"error rate {d.get('error_rate')} > limit {d.get('limit')}"
-    if a["detector"] == "zscore":
-        return f"{d.get('feature')} z = {d.get('z')}"
+    if a["detector"] == "zscore" and d.get("z") is not None:
+        return f"z = {d.get('z')}"
     if a["detector"] == "iforest":
-        return "unusual mix of " + ", ".join(d.get("top_deviating_features", {}).keys())
+        feats = [k.split(".", 1)[1] for k in d if k.startswith("top_deviating_features.")]
+        return "unusual mix of " + ", ".join(feats)
     if a["detector"] == "template":
-        return f"{d.get('reason')} message type ({d.get('occurrences')}x)"
-    return a["detector"]
+        return f"new/rare message type ({int(d.get('occurrences') or 0)}x)"
+    if a["detector"] == "trend":
+        return f"steadily rising (slope {d.get('slope')}/min)"
+    return f"{a['type']} ({a['detector']})"
 
 
 def build_report() -> str:
