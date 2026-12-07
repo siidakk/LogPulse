@@ -17,7 +17,8 @@ This file records what B has built, what teammates need to know, and what's stil
 ```powershell
 pip install -r requirements.txt
 python scripts/gen_synthetic.py --processed   # B: synthetic logs + metrics + truth (data/ is git-ignored; deterministic, ~10 s)
-python run_day1_A.py                          # A: ingest -> windows -> anomalies -> day1 report
+python scripts/download_loghub.py             # Loghub 2k samples (data/ is git-ignored)
+python pipeline.py --day1                     # ingest -> windows -> anomalies -> day1 report (~30 s)
 $env:GEMINI_API_KEY="<key>"                   # optional; never commit it
 streamlit run app/Home.py
 ```
@@ -30,14 +31,34 @@ streamlit run app/Home.py
 | B2 Synthetic dataset + ground truth | ✅ Done | `scripts/gen_synthetic.py` → `data/raw/synthetic/*` (generated, git-ignored) |
 | B3 Dashboard shell + Logs & Metrics page | ✅ Done, **verified on A's real outputs** | `app/ui.py`, `app/Home.py`, `app/pages/2_Logs_and_Metrics.py`, `.streamlit/config.toml` |
 | B4 Anomalies page | ✅ Done, **verified on A's real outputs** | `app/pages/3_Anomalies.py` |
-| B5 Real data + polish | ✅ Integrated with A's pipeline (see the integration log below); Codex's metric/traffic detectors still pending | |
+| B5 Real data + polish | ✅ Done: verified on `main` with all 4 sources, Codex's detectors and the Early Warnings page (see the `main` review below) | |
 | B6 Advisor tools layer | ✅ Done (pulled forward from Day 2) | `agents/advisor.py` |
 | B7 Advisor brain: rules + **Gemini** + CLI | ✅ Rules verified on real outputs; ✅ **live Gemini answer obtained** (slow under Google overload; 75 s budget + rules fallback) | `agents/advisor.py` |
 | B8 Ask Advisor page | ✅ Done, verified on real outputs | `app/pages/8_Ask_Advisor.py` |
 | B9 Actions page + Home health from predictions | ⬜ Not started (Home tiles already switch to predictions when the file exists) | `app/pages/7_Actions.py` |
-| B10 Pitch, README, diagram | ⬜ Not started | |
+| B10 Pitch, README, diagram | 🟡 Started: plain-English explainer page `docs/explainer.html` (also published as a shareable page) | `docs/explainer.html` |
 
 ---
+
+## Review of `main` (`3bd3241`, 2026-12-07)
+
+The team merged everything into `main` and closed the Day 1 gaps: traffic classifier, noise filter, CPU/mem baselines, Early Warnings page, `pipeline.py`, plus the fixes B asked for (HDFS service names match `services.yaml`; synthetic `status` → `HTTP_5xx` error codes; the 3 anomaly-merge breaks). B pulled `main` locally and ran it from scratch, with no adapter.
+
+| Check | Result |
+|---|---|
+| `python pipeline.py --day1` | ✅ runs end to end in **~29 s**: 45,368 events → 1,085,354 windows → **226 anomalies** (was 1,462 before the noise filter) → Day 1 report |
+| `pytest -q` | ✅ 31 passed |
+| All 5 pages × 4 sources (AppTest) | ✅ no exceptions, every page ≤ 1.3 s |
+| S1 harmless surge (10:00) | ✅ labelled `benign_traffic_spike` (low); Advisor explains it as legitimate load |
+| S2 memory leak | ✅ first warning 14:21 (resource trend) → **74 min** before the 15:35 crash |
+| S3 DB cascade | ✅ first warning 18:58 (postgres-db) → **17 min** before the 19:15 outage |
+| S4 CPU overload | ✅ first warning 21:02 (auth-service latency) → **18 min** before the 21:20 outage |
+
+**Still worth tuning (for A / Codex):**
+- **Warm-up false alarms:** 00:00–07:11 on synthetic has ~10 anomalies (mostly IsolationForest `new_template` + z-score) before the detectors have a baseline. Suggest skipping the first ~30–60 minutes per service, or not flagging templates seen in the first hour.
+- **BGL:** 126 of 135 BGL anomalies are *high*. Per-source severity thresholds would help.
+- **BGL gap-fill:** 1,072,209 of 1,073,591 BGL windows (99.9%) are empty minutes. Fine at 2k lines; at real scale, cap gap-filling (e.g. ≤ 1 h) or use coarser buckets for sparse sources.
+- `RUN.md`: B added a line pointing to `python scripts/download_loghub.py` for the Loghub step.
 
 ## Day 1
 
@@ -304,7 +325,6 @@ Sidebar: mode (auto / gemini / rules), key field (hidden if the env key is set),
 
 ## Open items / blockers
 - ~~Gemini key live test~~ ✅ done (see the Gemini live-test log). Still to do: rehearse the demo questions in the UI with `GEMINI_MODEL` pinned.
-- Next for B: **B9 Actions page** (needs Codex's `recommendations.json` draft or fixture), **B10** pitch/README.
-- Waiting on Codex: `detectors/metrics.py` + `detectors/traffic.py` (Early Warnings; S1 classified benign), real `schemas.py`/`features.py`, fixtures, `pipeline.py`.
-- Waiting on Codex: `tests/fixtures/*`, `common/schemas.py`, `common/io.py`.
-- Waiting on A: `events.parquet`, `anomalies.json` (the dashboard degrades gracefully until then).
+- Next for B: **B9 Actions page** (Codex's `recommendations.json` fixture exists), **B10** pitch/README (explainer page done).
+- ~~Waiting on Codex/A for Day 1 pieces~~ ✅ all landed on `main`.
+- Day 2 inputs B needs: `incidents.json` (A), `predictions.json` + `recommendations.json` (Codex). The dashboard and Advisor already read the fixture versions.

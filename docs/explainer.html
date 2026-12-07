@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogPulse Explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a plain-English project explainer for teammates and judges
+   IDEA an operations-room route map: logs travel through six stations to a fix
+   PICTURE the six-station route with a pulse travelling along it, then a 24-hour drill board with warnings vs failures
+   COLOUR stone ground, black ink, white panels, brick for warnings and the route; night #171513
+   TYPE Schibsted Grotesk 800 titles + Schibsted Grotesk text
+   LAYOUT title and one-line answer across the top, route full width beneath; phone: route turns vertical */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#111,#eeebe6);--mute:light-dark(#5b5650,#a9a39b);--panel:light-dark(#fff,#221f1c);--rule:light-dark(#cfcac2,#3a3531);--brick:light-dark(#c8371e,#ef6a4f);--ok:light-dark(#3d6b4a,#7fb08c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:800;text-wrap:balance;max-width:16ch}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;font-weight:800;text-wrap:balance}
+h3{font-size:18px;margin:0 0 4px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:clamp(17px,1.6vw,20px);max-width:60ch}
+.mute{color:var(--mute)}
+.top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:2px;background:var(--rule);border:1px solid var(--rule)}
+.figs div{background:var(--panel);padding:14px 16px}
+.figs b{display:block;font-size:clamp(26px,3vw,34px);line-height:1.1;font-weight:800;white-space:nowrap}
+.figs span{font-size:14px;color:var(--mute)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:12px max(5vw,16px);border-block:1px solid var(--rule);background:var(--bg)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{flex:none;color:var(--ink);text-decoration:none;padding:10px 14px;border-radius:999px;font-weight:500;font-size:15px}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:2px solid var(--brick);outline-offset:-2px}
+/* route */
+.route{position:relative;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:28px}
+.route::before{content:"";position:absolute;left:4%;right:4%;top:27px;height:6px;border-radius:3px;background:var(--brick)}
+.pulse{position:absolute;top:22px;left:4%;width:16px;height:16px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 4px var(--bg);animation:run 7s linear infinite}
+@keyframes run{from{left:4%}to{left:calc(96% - 16px)}}
+.st{position:relative;text-align:center}
+.st .dot{width:60px;height:60px;margin:0 auto 12px;border-radius:50%;background:var(--panel);border:6px solid var(--brick);display:grid;place-items:center}
+.st svg{width:26px;height:26px;fill:none;stroke:var(--ink);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.st h3{font-size:17px}
+.st .as{font-size:14px;color:var(--brick);font-weight:700}
+.st p{font-size:14.5px;color:var(--mute);margin:4px auto 0;max-width:22ch}
+.st .who{display:inline-block;margin-top:8px;font-size:13px;padding:2px 8px;border:1px solid var(--rule);border-radius:999px;color:var(--mute)}
+@media(max-width:760px){.top{grid-template-columns:1fr}.route{grid-template-columns:1fr;gap:18px}.route::before{left:27px;right:auto;top:20px;bottom:20px;width:6px;height:auto}.pulse{left:22px;top:20px;animation-name:runv}.st{display:grid;grid-template-columns:60px minmax(0,1fr);gap:14px;text-align:left;align-items:start}.st .dot{margin:0}.st p{margin-left:0;max-width:none}}
+@keyframes runv{from{top:20px}to{top:calc(100% - 36px)}}
+@media(prefers-reduced-motion:reduce){.pulse{animation:none}}
+/* drill board */
+.board{background:var(--panel);border:1px solid var(--rule);padding:clamp(14px,2vw,24px);margin-top:18px}
+.axis,.row{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) 6.5em;gap:14px;align-items:center}
+.axis{font-size:13px;color:var(--mute);padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.hrs{position:relative;height:18px}
+.hrs span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.row{padding:14px 0;border-bottom:1px solid var(--rule)}
+.row:last-child{border-bottom:0}
+.row .nm b{display:block;font-size:16px}
+.row .nm span{font-size:14px;color:var(--mute)}
+.track{position:relative;height:34px;background:repeating-linear-gradient(90deg,var(--rule) 0 1px,transparent 1px calc(100%/24));border-radius:3px}
+.blk{position:absolute;top:8px;height:18px;border-radius:3px;background:color-mix(in oklab,var(--brick) 28%,transparent);border:1.5px solid var(--brick)}
+.blk.benign{background:color-mix(in oklab,var(--ok) 25%,transparent);border-color:var(--ok)}
+.tick{position:absolute;top:2px;width:3px;height:30px;border-radius:2px;transform:translateX(-50%)}
+.tick.w{background:var(--ink)}
+.tick.f{background:var(--brick);width:5px}
+.lead{text-align:right;font-weight:800;font-size:20px;white-space:nowrap}
+.lead small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
+.key{display:flex;flex-wrap:wrap;gap:18px;font-size:14px;color:var(--mute);margin-top:12px}
+.key i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:6px;border-radius:2px}
+@media(max-width:600px){.axis{display:none}.row{grid-template-columns:minmax(0,1fr) auto}.track{grid-column:1/-1;grid-row:2}}
+/* text sections */
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:clamp(18px,3vw,40px)}
+.panel{background:var(--panel);border:1px solid var(--rule);padding:18px 20px}
+ul{margin:0;padding-left:20px}li{margin:4px 0}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--rule)}
+th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--rule);font-size:15px}
+th{font-size:14px;color:var(--mute);font-weight:500}
+td:first-child{font-weight:700}
+td.win{border-left:4px solid var(--brick)}
+.stat{font-weight:700;white-space:nowrap}
+.done{color:var(--ok)}.prog{color:var(--brick)}
+.qa details{background:var(--panel);border:1px solid var(--rule);border-top:0}
+.qa details:first-child{border-top:1px solid var(--rule)}
+.qa summary{cursor:pointer;padding:14px 18px;font-weight:700;min-height:44px;list-style:none;display:flex;justify-content:space-between;gap:12px}
+.qa summary::after{content:"+";font-weight:400;color:var(--brick);font-size:22px;line-height:1}
+.qa details[open] summary::after{content:"−"}
+.qa summary:focus-visible{outline:2px solid var(--brick);outline-offset:-2px}
+.qa details p{padding:0 18px 14px;margin:0;max-width:none}
+.qbar{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.qbar button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);border-radius:999px;cursor:pointer}
+.qbar button:hover,.qbar button:focus-visible{border-color:var(--brick);outline:none}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:8px 6px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 6px;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mute);font-weight:500}.stack td.win{border-left:4px solid var(--brick)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap top">
+  <div>
+    <h1>LogPulse warns about software failures before they happen</h1>
+    <p class="lede">It reads the logs that apps and servers write all day, spots trouble early, finds which service started it, predicts what breaks next and says how to fix it, in plain English.</p>
+  </div>
+  <div class="figs" aria-label="Results so far">
+    <div><b>74 min</b><span>early warning before the memory-leak crash</span></div>
+    <div><b>45,368</b><span>log lines parsed from 4 sources, 0 failures</span></div>
+    <div><b>226</b><span>anomalies after noise filtering, down from 1,462</span></div>
+    <div><b>Exact</b><span>root cause found for the CPU overload</span></div>
+  </div>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#how">How it works</a><a href="#drill">The test day</a><a href="#why">Why this approach</a><a href="#ml">Where ML is used</a><a href="#status">Where we are</a><a href="#future">Future plans</a><a href="#qa">Questions</a>
+</nav>
+
+<section class="band" id="how"><div class="wrap">
+  <h2>Six specialist agents pass the work along like a relay team</h2>
+  <p>Each agent does one job and hands a clean file to the next. A dashboard shows everything, and a chat box answers questions.</p>
+  <div class="route" id="route"><span class="pulse" aria-hidden="true"></span></div>
+</div></section>
+
+<section class="band" id="drill" style="padding-top:0"><div class="wrap">
+  <h2>On a scripted test day, it warned before every real failure and held back on the harmless spike</h2>
+  <p>Public logs show we handle real, messy formats, but they have no CPU or memory data and no exact failure times. So we built a fake online shop with five services, ran it for 24 hours and scripted four problems. Because we wrote the script, we know the right answers.</p>
+  <div class="board" role="img" aria-label="24-hour timeline of four scenarios with warning and failure times">
+    <div class="axis"><span>Scenario</span><div class="hrs" id="hrs"></div><span style="text-align:right">Warned early by</span></div>
+    <div id="rows"></div>
+  </div>
+  <div class="key"><span><i style="background:var(--ink)"></i>First early warning</span><span><i style="background:var(--brick)"></i>Failure or outage</span><span><i style="border:1.5px solid var(--brick)"></i>Problem window</span><span><i style="border:1.5px solid var(--ok)"></i>Harmless traffic surge</span></div>
+  <p class="mute" style="margin-top:12px">The slow leak gave the longest warning. The two sudden failures still gave 17 to 18 minutes, because their first signs (a database pool warning, a config change slowing logins) appear before the outage. The harmless surge was correctly labelled harmless and raised no alarm.</p>
+</div></section>
+
+<section class="band" id="why" style="background:var(--panel)"><div class="wrap">
+  <h2>Every choice favours what can be explained, tested and built in two days</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Decision</th><th>We chose</th><th>Instead of</th><th>Why</th></tr></thead>
+    <tbody id="why-rows"></tbody>
+  </table></div>
+</div></section>
+
+<section class="band" id="ml"><div class="wrap cols">
+  <div>
+    <h2>Machine learning is used where it earns its place</h2>
+    <p>Detection runs today on rules, statistics and one unsupervised ML model. The trained prediction model is Day 2 work, and our scripted failures supply the labels it learns from.</p>
+  </div>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Part</th><th>Method</th><th>Status</th></tr></thead>
+    <tbody id="ml-rows"></tbody>
+  </table></div>
+</div></section>
+
+<section class="band" id="status" style="padding-top:0"><div class="wrap">
+  <h2>Day 1 is complete and runs with one command; Day 2 adds the forecast and the fix</h2>
+  <div class="cols" id="status-cols"></div>
+</div></section>
+
+<section class="band" id="future" style="background:var(--panel)"><div class="wrap cols">
+  <div>
+    <h2>At the hackathon, Day 2 finishes the forecast and the fix</h2>
+    <ul>
+      <li>Root-cause detection with a visual evidence graph</li>
+      <li>Risk score and time-to-failure for every service</li>
+      <li>Recommendations page with confidence and recovery time</li>
+      <li>One Docker package and a five-minute demo</li>
+    </ul>
+  </div>
+  <div>
+    <h2>After it, LogPulse goes live and learns</h2>
+    <ul>
+      <li>Read logs as they are written (Kafka, OpenTelemetry)</li>
+      <li>Pull metrics from Prometheus and Grafana; alert in Slack or Teams</li>
+      <li>Learn from engineers marking alerts as false alarms</li>
+      <li>Tune sensitivity per system; the supercomputer logs over-alert today</li>
+      <li>Deep-learning log models once months of labelled history exist</li>
+      <li>One-click fixes that a human approves</li>
+      <li>A self-hosted language model so no log data leaves the company</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="band qa" id="qa"><div class="wrap">
+  <h2>Questions judges are likely to ask</h2>
+  <div class="qbar"><button type="button" id="open-all">Open all</button><button type="button" id="close-all">Close all</button></div>
+  <div id="qa-list"></div>
+</div></section>
+
+<footer class="band" style="padding-top:0"><div class="wrap">
+  <p>Figures come from the team's local run of the integrated branch on 2026-12-07: Loghub HDFS, BGL and OpenStack 2k samples plus the synthetic shop. Run with <code>python pipeline.py --day1</code> on the main branch.</p>
+</div></footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ic={
+ book:'<path d="M4 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h7z"/>',
+ bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+ lens:'<circle cx="10" cy="10" r="6"/><path d="M15 15l5 5"/>',
+ cloud:'<path d="M7 17h10a4 4 0 0 0 0-8 6 6 0 0 0-11 1 3.5 3.5 0 0 0 1 7z"/><path d="M9 20l1-2M14 20l1-2"/>',
+ tool:'<path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z"/>',
+ chat:'<path d="M4 5h16v11H9l-5 4z"/>'
+};
+const stations=[
+ ["book","Ingestion","The librarian","Reads 4 log formats and files every line in one standard table.","Built"],
+ ["bell","Anomaly detection","The smoke detector","Flags minutes where errors, traffic, CPU or memory look abnormal.","Built"],
+ ["lens","Correlation","The detective","Groups related alarms into one incident and names the service that started it.","Day 2"],
+ ["cloud","Prediction","The forecaster","Gives each service a risk level and an estimated time to failure.","Day 2"],
+ ["tool","Recommendation","The doctor","Suggests concrete fixes with confidence and recovery time.","Day 2"],
+ ["chat","Advisor","The help desk","Answers questions in plain English, citing the evidence.","Built"]
+];
+document.getElementById("route").insertAdjacentHTML("beforeend",stations.map(s=>`<div class="st"><div class="dot"><svg viewBox="0 0 24 24" aria-hidden="true">${ic[s[0]]}</svg></div><div><h3>${s[1]}</h3><div class="as">${s[2]}</div><p>${s[3]}</p><span class="who">${s[4]}</span></div></div>`).join(""));
+
+const pct=t=>{const[h,m]=t.split(":").map(Number);return (h*60+m)/1440*100};
+document.getElementById("hrs").innerHTML=[0,6,12,18,24].map(h=>`<span style="left:${h/24*100}%">${String(h).padStart(2,"0")}:00</span>`).join("");
+const sc=[
+ {n:"Harmless traffic surge",d:"A sale doubles visitors at 10:00; nothing breaks",s:"10:00",e:"10:30",benign:true,lead:"No alarm",sub:"labelled harmless"},
+ {n:"Memory leak",d:"An update leaks memory until order-service crashes at 15:35",s:"13:55",e:"15:35",w:"14:21",f:"15:35",lead:"74 min",sub:"warned 14:21"},
+ {n:"Database chain reaction",d:"Connections run out; payment, orders, then the website fail",s:"18:58",e:"19:25",w:"18:58",f:"19:15",lead:"17 min",sub:"warned 18:58"},
+ {n:"CPU overload",d:"A config change makes logins 16× costlier; CPU hits 99%",s:"20:58",e:"21:28",w:"21:02",f:"21:20",lead:"18 min",sub:"warned 21:02"}
+];
+document.getElementById("rows").innerHTML=sc.map(r=>`<div class="row"><div class="nm"><b>${r.n}</b><span>${r.d}</span></div><div class="track"><span class="blk${r.benign?" benign":""}" style="left:${pct(r.s)}%;width:max(6px,${pct(r.e)-pct(r.s)}%)"></span>${r.w?`<span class="tick w" style="left:${pct(r.w)}%" title="Warning ${r.w}"></span>`:""}${r.f?`<span class="tick f" style="left:${pct(r.f)}%" title="Failure ${r.f}"></span>`:""}</div><div class="lead">${r.lead}<small>${r.sub}</small></div></div>`).join("");
+
+const why=[
+ ["Structure","Several small agents","One big AI doing everything","Each step can be tested, explained and fixed alone. Three AI teammates built in parallel. If one part fails, the rest still works."],
+ ["Detection","Rules, statistics and light ML","Deep learning such as LSTM log models","Deep models need lots of labelled history and days of training, and they are black boxes. Ours trains in seconds on a laptop, needs no labels and says why it flagged something."],
+ ["Statistics","Median-based scores","Average-based scores","One huge spike distorts an average; a median ignores it, so there are fewer false alarms."],
+ ["Prediction","Logistic regression","Neural networks","It shows which factors drove each prediction, such as memory rising 0.8% a minute. People trust what they can see."],
+ ["Data","Real logs plus scripted scenarios","Real logs only","Public logs lack CPU and memory data, chain reactions and failure times. Without known answers nobody can prove a warning was early."],
+ ["Advisor","Gemini, limited to our data, with a rules backup","Pasting raw logs into a chatbot","Raw logs are too big and costly, and a free-running model can invent answers. Ours must call our tools and cite evidence. If Gemini is slow or down, rules answer offline."],
+ ["Processing","Batch runs over saved files","Live streaming such as Kafka","Live integration was out of scope. Agreed file formats let three builders work independently."],
+ ["Dashboard","Streamlit in Python","React or a Grafana plugin","Fastest to build in two days, in the same language as the analysis."]
+];
+document.getElementById("why-rows").innerHTML=why.map(r=>`<tr><td>${r[0]}</td><td class="win">${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join("");
+
+const ml=[
+ ["Log detector","IsolationForest, unsupervised ML that flags unusual minutes from log counts, error rate and message mix","Running: strongest signal in 40 of 226"],
+ ["Log parser","Drain3, which groups similar messages into templates","Running"],
+ ["Metric detectors","Thresholds, z-scores against a rolling median, slope trends","Running"],
+ ["Prediction","Logistic regression or gradient boosting trained on the 30 minutes before known failures","Day 2"],
+ ["Advisor","Gemini large language model calling tools over the results","Running, rules as backup"]
+];
+document.getElementById("ml-rows").innerHTML=ml.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td class="stat ${r[2]==="Day 2"?"prog":"done"}">${r[2]}</td></tr>`).join("");
+
+const status=[
+ ["Done",["Reading logs from all 4 sources","Log, metric and traffic detectors with a noise filter","One-command Day 1 pipeline","Day 1 report","Data Explorer, Logs and Metrics, Anomalies, Early Warnings pages","Advisor with Gemini and rules backup"]],
+ ["Still to tune",["False alarms in the first hours of each log, before the detectors know what normal looks like","Too many high-severity alarms on supercomputer logs","Gap-filling creates a million mostly empty rows for the sparse supercomputer log"]],
+ ["Day 2",["Correlation agent and evidence graph","Prediction model and risk scores","Recommendation agent and Actions page","Docker package, pitch and demo rehearsal"]]
+];
+document.getElementById("status-cols").innerHTML=status.map(c=>`<div class="panel"><h3 class="${c[0]==="Done"?"done":c[0]==="Still to tune"?"prog":""}">${c[0]}</h3><ul>${c[1].map(i=>`<li>${esc(i)}</li>`).join("")}</ul></div>`).join("");
+
+const qa=[
+ ["How is this different from Grafana or Datadog alerts?","Those mostly fire on fixed thresholds, such as CPU above 90%, after the line is crossed. LogPulse looks at trends and combinations of signals, groups related alarms into one incident, names the root cause and suggests a fix. Those tools show what is happening; LogPulse explains why and what to do."],
+ ["Isn't testing on your own synthetic data cheating?","It is a controlled experiment, like a fire drill. The real logs prove we handle messy formats. The synthetic data proves the logic works, because only there do we know exactly when things broke. The detectors never see the answers; we use them only to grade results afterwards."],
+ ["How do you know the predictions are right?","We compare against known answers: precision (how many alarms were real), recall (how many real problems we caught) and lead time (how early we warned). The Day 1 report computes these automatically."],
+ ["What about false alarms?","This is the honest weak spot. A noise filter and a harmless-surge check already cut 1,462 alarms to 226, but on the supercomputer logs the detectors still over-alert, because rare messages look suspicious even when harmless. The fixes are per-source sensitivity, requiring two detectors to agree before rating something high, and a check that recognises normal traffic surges."],
+ ["Why not just paste the logs into a chatbot?","Volume, cost and trust. Millions of lines do not fit, and sending them is slow and expensive. Without structure the model guesses. We do the heavy analysis with fast, cheap methods and give the language model only the conclusions and evidence to explain."],
+ ["What if the AI makes things up?","The Advisor may answer only from tool results, must cite anomaly IDs and quote real log lines, and every answer has an evidence trail to check. Rules mode uses no AI at all."],
+ ["What if Gemini is down or slow?","It retries, tries another Gemini model, and after 75 seconds answers with built-in rules, with a note saying so. Google's servers were overloaded during testing, and this backup kept everything working."],
+ ["Does it scale to a real company?","Today it is batch processing for a demo. The building blocks scale: the file format handles billions of rows, and Drain3 was designed for streaming logs. Scaling means adding a streaming layer, not redesigning."],
+ ["Are company logs sent to Google?","Only in Gemini mode, and only short summaries and excerpts, never full log files. Rules mode is fully offline, and a self-hosted model is on the roadmap."],
+ ["How early can it warn?","It depends on the problem. The slow memory leak was caught 74 minutes early. Sudden ones such as the database chain reaction gave about 17 minutes, because a pool warning appeared before the outage. No system can predict a failure that shows no warning signs."],
+ ["Can it fix problems by itself?","Deliberately not yet. It recommends, with confidence and expected recovery time. Fixes with human approval are a planned next step; letting software restart production systems unsupervised is risky."],
+ ["The logs come from 2005, 2008, 2017 and 2026. How do you combine them?","We do not mix them. Each source is analysed on its own timeline as a separate system. Combining them would create false links between unrelated events."],
+ ["Why IsolationForest?","It finds unusual patterns without needing examples of failures, and real systems rarely have labelled failure history. It is fast, well understood and runs on a laptop."],
+ ["How does it find the root cause?","Day 2 combines three clues: which service went wrong first, which sits upstream in the dependency map (orders depend on payment, which depends on the database), and whose errors lead the others in time. For the chain reaction, all three point to the database."],
+ ["How did three different AIs build one project without chaos?","We agreed upfront on exact file formats. Each AI owns specific files, works on its own Git branch and keeps a progress log. Sample data let everyone build before the real data existed. Merging took only three small fixes."],
+ ["What is the biggest limitation today?","False alarms on some real logs, and the prediction and root-cause agents are not built yet. The demo also runs on saved files rather than live data."]
+];
+const list=document.getElementById("qa-list");
+list.innerHTML=qa.map(q=>`<details><summary>${esc(q[0])}</summary><p>${esc(q[1])}</p></details>`).join("");
+const setAll=v=>list.querySelectorAll("details").forEach(d=>d.open=v);
+document.getElementById("open-all").addEventListener("click",()=>setAll(true));
+document.getElementById("close-all").addEventListener("click",()=>setAll(false));
+}
+</script>
+</body>
+</html>

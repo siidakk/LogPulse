@@ -9,6 +9,7 @@ python -m pip install -r requirements.txt
 # 2. Data (data/ is git-ignored, so each machine creates it)
 #    Loghub 2k samples -> data/raw/loghub/{hdfs,bgl,openstack}/
 #    (download HDFS_2k.log, BGL_2k.log, OpenStack_2k.log from github.com/logpai/loghub)
+python scripts/download_loghub.py               # does that download for you (B)
 python scripts/gen_synthetic.py --processed     # B's synthetic logs + metrics + truth (~10 s)
 
 # 3. Run the agents (~1.5 min)
