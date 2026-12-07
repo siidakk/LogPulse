@@ -1,0 +1,9 @@
+pandas
+pyarrow
+scikit-learn
+drain3
+streamlit
+plotly
+pydantic>=2
+pyyaml
+networkx
