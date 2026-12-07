@@ -1,0 +1,122 @@
+# LogSentinel service catalogue (owner: Claude Pro B)
+# Used by: A (enrichment + dependency graph in agents/correlate.py),
+#          Codex (upstream_anomaly feature in agents/predict.py),
+#          B (dashboard colours / Advisor).
+#
+# depends_on = services this service CALLS (edge: service -> dependency).
+# A failure in a dependency propagates UPSTREAM to its callers.
+
+services:
+  # ---------------- synthetic microservices (scripts/gen_synthetic.py) ----------------
+  api-gateway:
+    source: synthetic
+    env: prod
+    version: "2.4.1"
+    team: platform
+    tier: edge
+    depends_on: [auth-service, order-service]
+  auth-service:
+    source: synthetic
+    env: prod
+    version: "1.9.0"
+    team: identity
+    tier: backend
+    depends_on: []
+  order-service:
+    source: synthetic
+    env: prod
+    version: "3.2.7"
+    team: commerce
+    tier: backend
+    depends_on: [payment-service, postgres-db]
+  payment-service:
+    source: synthetic
+    env: prod
+    version: "1.5.3"
+    team: payments
+    tier: backend
+    depends_on: [postgres-db]
+  postgres-db:
+    source: synthetic
+    env: prod
+    version: "15.4"
+    team: data
+    tier: datastore
+    depends_on: []
+
+  # ---------------- OpenStack (Loghub OpenStack_2k) ----------------
+  nova-api:
+    source: openstack
+    env: prod
+    version: "nova-15.0 (Ocata)"
+    team: cloud-infra
+    tier: edge
+    depends_on: [nova-scheduler]
+  nova-scheduler:
+    source: openstack
+    env: prod
+    version: "nova-15.0 (Ocata)"
+    team: cloud-infra
+    tier: backend
+    depends_on: [nova-compute]
+  nova-compute:
+    source: openstack
+    env: prod
+    version: "nova-15.0 (Ocata)"
+    team: cloud-infra
+    tier: compute
+    depends_on: []
+
+  # ---------------- HDFS (Loghub HDFS_2k) ----------------
+  # Service names follow the component prefix A extracts (e.g. "dfs.DataNode").
+  # NameNode and DataNode depend on each other; edge kept one-way here
+  # (DataNode reports to NameNode) to keep the graph acyclic.
+  dfs.NameNode:
+    source: hdfs
+    env: prod
+    version: "hadoop-0.18"
+    team: storage
+    tier: master
+    depends_on: []
+  dfs.DataNode:
+    source: hdfs
+    env: prod
+    version: "hadoop-0.18"
+    team: storage
+    tier: worker
+    depends_on: [dfs.NameNode]
+  dfs.FSNamesystem:
+    source: hdfs
+    env: prod
+    version: "hadoop-0.18"
+    team: storage
+    tier: master
+    depends_on: []
+
+  # ---------------- BGL (Loghub BGL_2k) ----------------
+  RAS KERNEL:
+    source: bgl
+    env: prod
+    version: "BlueGene/L"
+    team: hpc
+    tier: compute
+    depends_on: []
+  RAS APP:
+    source: bgl
+    env: prod
+    version: "BlueGene/L"
+    team: hpc
+    tier: compute
+    depends_on: [RAS KERNEL]
+
+# JSONL schema of data/raw/synthetic/app_logs.jsonl (for A's ingest parser):
+#   ts          ISO-8601 UTC string, e.g. "2026-12-08T14:03:12.481Z"
+#   service     one of the synthetic services above
+#   host        e.g. "order-service-7f9c-2"
+#   level       DEBUG | INFO | WARN | ERROR | FATAL
+#   message     free text (A runs Drain3 on it)
+#   request_id  e.g. "req-8f3a21c0" (use as entity_id)
+#   latency_ms  float or null
+#   status      HTTP status int or null
+#   label       0 normal / 1 part of an injected scenario
+#   scenario    null | S1 | S2 | S3 | S4   (ground-truth helper, not for detectors)

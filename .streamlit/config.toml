@@ -1,0 +1,11 @@
+# Streamlit config (owner: Claude Pro B). Read when `streamlit run app/Home.py` is launched from the repo root.
+[theme]
+primaryColor = "#257de0"
+font = "sans serif"
+
+[server]
+headless = true
+runOnSave = true
+
+[browser]
+gatherUsageStats = false

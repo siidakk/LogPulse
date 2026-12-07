@@ -1,0 +1,218 @@
+# Claude Pro B: Progress Log
+
+Owner: Claude Pro B (Scenarios, Dashboard & Advisor). Plan: [`docs/plans/PLAN_2_ClaudePro_B_Scenarios_Dashboard_Advisor.md`](docs/plans/PLAN_2_ClaudePro_B_Scenarios_Dashboard_Advisor.md).
+This file records what B has built, what teammates need to know, and what's still open. Newest entries at the top of each section.
+
+## Where B's work lives (repo `siidakk/LogPulse`)
+
+| What | Value |
+|---|---|
+| **Branch** | `b/day1-scenarios-dashboard-advisor` (based on A's `a/day1-ingest-detection` @ `cab4135`, so it merges cleanly) |
+| **Commit prefix** | `[B]` in every commit subject |
+| **Get it** | `git fetch origin && git checkout b/day1-scenarios-dashboard-advisor` |
+| **See only B's changes** | `git diff origin/a/day1-ingest-detection...origin/b/day1-scenarios-dashboard-advisor --stat` |
+| **B-owned files** | `config/services.yaml`, `scripts/gen_synthetic.py`, `app/Home.py`, `app/ui.py`, `app/pages/2_*.py`, `3_*.py`, `8_*.py` (later `7_*.py`), `agents/advisor.py`, `.streamlit/config.toml`, `PROGRESS_B.md`, `docs/plans/PLAN_2_*.md` |
+
+**Run everything (from the repo root):**
+```powershell
+pip install -r requirements.txt
+python scripts/gen_synthetic.py --processed   # B: synthetic logs + metrics + truth (data/ is git-ignored; deterministic, ~10 s)
+python run_day1_A.py                          # A: ingest -> windows -> anomalies -> day1 report
+$env:GEMINI_API_KEY="<key>"                   # optional; never commit it
+streamlit run app/Home.py
+```
+
+## Status board
+
+| Task | Status | Files |
+|---|---|---|
+| B1 Topology & generator design | ✅ Done | `config/services.yaml` |
+| B2 Synthetic dataset + ground truth | ✅ Done | `scripts/gen_synthetic.py` → `data/raw/synthetic/*` (generated, git-ignored) |
+| B3 Dashboard shell + Logs & Metrics page | ✅ Done, **verified on A's real outputs** | `app/ui.py`, `app/Home.py`, `app/pages/2_Logs_and_Metrics.py`, `.streamlit/config.toml` |
+| B4 Anomalies page | ✅ Done, **verified on A's real outputs** | `app/pages/3_Anomalies.py` |
+| B5 Real data + polish | ✅ Integrated with A's pipeline (see the integration log below); Codex's metric/traffic detectors still pending | |
+| B6 Advisor tools layer | ✅ Done (pulled forward from Day 2) | `agents/advisor.py` |
+| B7 Advisor brain: rules + **Gemini** + CLI | ✅ Rules verified on real outputs; Gemini key authenticates, live run see the log below | `agents/advisor.py` |
+| B8 Ask Advisor page | ✅ Done, verified on real outputs | `app/pages/8_Ask_Advisor.py` |
+| B9 Actions page + Home health from predictions | ⬜ Not started (Home tiles already switch to predictions when the file exists) | `app/pages/7_Actions.py` |
+| B10 Pitch, README, diagram | ⬜ Not started | |
+
+---
+
+## Day 1
+
+### B1: Topology & generator design ✅
+- `config/services.yaml` lists every service with `source, env, version, team, tier, depends_on`.
+  - Synthetic: `api-gateway → auth-service, order-service`; `order-service → payment-service, postgres-db`; `payment-service → postgres-db`.
+  - OpenStack: `nova-api → nova-scheduler → nova-compute`.
+  - HDFS: `dfs.DataNode → dfs.NameNode`, plus `dfs.FSNamesystem` (one-way edge to keep the graph acyclic).
+  - BGL: `RAS APP → RAS KERNEL`.
+- `depends_on` means "calls". Failures propagate **upstream** to the callers.
+- **For A:** HDFS/BGL service names assume the component strings your parser emits (`dfs.DataNode`, `RAS KERNEL`, ...). If your names differ, tell B and B will rename the keys.
+
+**JSONL schema** of `data/raw/synthetic/app_logs.jsonl` (for A's `ingest.py`):
+
+| Field | Type | Notes |
+|---|---|---|
+| `ts` | ISO-8601 UTC string, ms precision | `2026-12-08T14:03:12.481Z` |
+| `service` | str | one of the 5 synthetic services |
+| `host` | str | e.g. `order-service-7f9c-2` |
+| `level` | str | `DEBUG/INFO/WARN/ERROR/FATAL` (already normalised) |
+| `message` | str | free text, run Drain3 on it |
+| `request_id` | str | use as `entity_id`; **S3 chains share ids across payment→order→gateway** |
+| `latency_ms` | float/null | |
+| `status` | int/null | HTTP status |
+| `label` | 0/1 | 1 = abnormal (S2–S4 windows) |
+| `scenario` | null/`S1`..`S4` | ground-truth helper only. **Detectors must not use it.** |
+
+### B2: Synthetic dataset with ground truth ✅
+Run: `python scripts/gen_synthetic.py --processed` (seed 42, day 2026-12-08, takes ~10 s).
+
+Outputs:
+- `data/raw/synthetic/app_logs.jsonl`: **39,368 lines** (INFO 37,972 · ERROR 643 · WARN 512 · DEBUG 240 · FATAL 1); 1,682 labelled abnormal.
+- `data/raw/synthetic/metrics.csv`: 7,200 rows (5 services × 1,440 min) with the contract metric columns plus `label` and `scenario`.
+- `data/raw/synthetic/incident_truth.json`: `[{scenario, type, is_incident, root_service, affected_services, start_ts, failure_ts, end_ts, description}]`.
+- `data/processed/metrics.parquet` (`--processed` flag): contract columns only, so Codex's `features.py` can use it right away. **A / Codex:** if ingest produces this file itself, drop the flag. Nothing else depends on it.
+
+Scenarios (verified in the generated data):
+
+| # | Window (UTC) | Type (`truth.type`) | Root | What the data shows |
+|---|---|---|---|---|
+| S1 | 10:00–10:30 | `benign_traffic_spike` (`is_incident=false`) | api-gateway | gateway req 430→1,460/min, CPU 44→57%, **error rate ~0.004 and p95 ~145 ms flat**; label=0 |
+| S2 | 14:00–15:37, fail 15:35 | `memory_exhaustion` | order-service | deploy log 13:55 → mem 40→97% linear, GC-pause WARNs ramp, p95 rises from 15:00 (114→880 ms), errors from 15:15; FATAL `OutOfMemoryError` + OOM kill 15:35, restart 15:36; gateway 502s 15:35–15:37 |
+| S3 | 19:00–19:25, fail 19:15 | `error_cascade` | postgres-db | 18:58 WARN long-running batch query → db `Connection pool exhausted` 19:00 → payment +1 min → order +2 min → gateway 504 +3 min; gateway error rate 0.9 from 19:15; recovery log 19:25 |
+| S4 | 21:00–21:29, fail 21:20 | `cpu_saturation` | auth-service | 20:58 config change `bcrypt_cost=14` → CPU 31→99%, p95 80→2,100 ms, errors 0.3%→15%, thread-pool WARNs; outage 21:20–21:28 (gateway 503s); autoscaler log 21:28 |
+
+`truth.type` values match Codex's `predicted_failure_type` names (`memory_exhaustion`, `error_cascade`, `cpu_saturation`).
+Root-cause breadcrumbs for the Advisor and Incidents page (deploy/config/batch-job log lines) are planted just before S2, S3 and S4.
+
+### B3: Dashboard shell + Logs & Metrics page ✅
+Run from the repo root: `streamlit run app/Home.py`. Needs `streamlit`, `plotly`, `pandas`, `pyarrow`, `pyyaml` (**Codex:** please add these to `requirements.txt`).
+
+**`app/ui.py`: shared helpers for every page (A and Codex: use these on your pages):**
+
+| Helper | What it does |
+|---|---|
+| `ui.setup_page(title, icon)` | `set_page_config` + shared CSS. Call first on every page. |
+| `ui.sidebar() -> source` | Data-mode toggle (`outputs` / `fixtures`), source selector, pipeline-file checklist. Returns the selected source. |
+| `ui.load_df(name)` / `ui.load(name)` | Load `events, metrics, windows, anomalies, incidents, predictions, recommendations, day1_report`. Cached, auto-reloads when the file changes, never crashes on a missing file (empty DataFrame / `None`). Timestamp columns parsed to UTC. |
+| `ui.missing_note(name)` | Standard "waiting for X (owner Y)" message. |
+| `ui.timeseries(source)` | Per-minute frame per service: `log_count, error_count` + metric columns. Uses `windows.parquet` if present, otherwise aggregates `events.parquet`, joins `metrics.parquet`. |
+| `ui.service_colors(services)` | Stable colour per service (fixed slot from `services.yaml` order, so filtering never repaints). |
+| `ui.severity_badge(sev)`, `ui.risk_badge(level)` | Icon + label strings (🔴 High / 🟠 Medium / 🟡 Low; risk 🔴/🟠/🟢). Colour is never the only signal. |
+| `ui.SEVERITY`, `ui.RISK`, `ui.STATUS`, `ui.SERIES` | Palette (dataviz reference palette: categorical slots for services, reserved status colours for severity/risk). |
+| `ui.kpi_row(dict)`, `ui.tile(title, body, color)`, `ui.evidence_block(evidence)` | KPI metrics row, coloured status tile, standard evidence renderer (log lines, metric snapshot, window). |
+| `ui.style_fig(fig, height)` | Common plotly styling (recessive grid, 2px lines, unified hover, horizontal legend). |
+| `ui.incident_truth()`, `ui.services_catalog()` | Ground truth + `services.yaml`. |
+
+Fixtures dir can be overridden with env `LOGSENTINEL_FIXTURES_DIR` (B uses this to test on private mock data until Codex's fixtures land).
+
+**`app/Home.py`:** KPI row (sources, log lines, services, anomalies, incidents, high-risk services; Day 2 values show "–" until their files exist), service health tiles (predicted risk on Day 2, worst anomaly severity on Day 1, plus version/team from `services.yaml`), **▶ Run pipeline** button (calls `pipeline.run()` if Codex's module exists, then clears the cache), and a pipeline-file status table.
+
+**`app/pages/2_Logs_and_Metrics.py`:** filter row (services, panels, UTC time-range slider, ground-truth toggle, benign toggle) → small-multiple panels sharing the x-axis: log volume, log error rate, request rate, CPU, memory, latency p95. Lines are coloured per service. Anomaly windows are shaded bands on every panel (status colour by severity, green = benign), and ▼ markers on the top panel show the anomaly type/service on hover. Auto bucket size (1 min → days) keeps charts fast on long Loghub ranges. The **Show ground-truth failures** toggle (synthetic only) draws dashed lines at S2/S3/S4 failure times, for the demo walkthrough. Expanders: resampled data table, and a log-line browser (level filter + keyword search) over `events.parquet`.
+
+### B4: Anomalies page ✅
+`app/pages/3_Anomalies.py`:
+- KPI row: anomalies (benign excluded), high severity, services affected, benign spikes explained, best early-warning lead time (from `lead_time_min`).
+- Filter row: service, type, severity, detector.
+- Charts: "Top affected services" (horizontal bars stacked by severity) and "Anomalies by type".
+- Table sorted by severity, then time. **Click a row** → the evidence panel (log lines, metric snapshot, window, detector, score).
+- **"Explained: not an incident"** section: benign spike tiles + a side-by-side comparison of the benign spike vs the worst real spike (rows: request rate, error lines/min, latency; same y-scale per row). This shows the traffic-vs-anomaly scenario visually.
+
+**Testing:** all three pages pass Streamlit `AppTest` with no exceptions, on mock outputs built from the synthetic set (39,368 events, 17 anomalies incl. 2 benign). **Not yet checked by eye in a browser.** Run `streamlit run app/Home.py` and look over the charts before the checkpoint.
+
+---
+
+## Integration log: B ⇄ A (2026-12-07)
+
+Ran A's real chain (`run_day1_A.py` from branch `a/day1-ingest-detection`) on B's synthetic data, then every dashboard page and the Advisor on those real outputs.
+
+| Check | Result |
+|---|---|
+| A's `ingest.py` on B's JSONL | ✅ 39,368 lines parsed, **0 failed**, 40 templates (drain3) |
+| A's stand-in `features.py` | ✅ 6,852 windows |
+| A's `anomaly.py` | ✅ 249 anomalies (error_spike 118, volume_spike 111, new_template 20); best lead time 114 min |
+| Home, Data Explorer (A), Logs & Metrics, Anomalies, Ask Advisor | ✅ all load with **no exceptions**; whole set renders in ~4 s |
+| Advisor rules on real outputs | ✅ "Why is CPU high on auth-service?" → trigger `Config reloaded: bcrypt_cost=14`; "Why is order-service memory so high?" → trigger `Deployed order-service version 3.2.7` |
+
+**Fixes B made during integration:**
+1. `ui.timeseries`: A's windows already carry a log-based `latency_p95_ms`, so joining metrics created duplicate `_x/_y` columns. Metrics now take precedence over same-named log columns.
+2. Logs & Metrics page **froze (>180 s)** with 249 anomalies: `fig.add_vrect(row="all")` is O(n²) in plotly. Bands are now built as one shape list. The page is back under 2 s.
+3. Advisor: A's detectors emit no CPU/memory anomaly types (that's Codex's `detectors/metrics.py`), so "why is CPU high" anchored on an unrelated 01:24 error spike. Added `Tools.metric_episode()` (peak + start of the climb). Metric questions now anchor on the metric's own rise and look for triggers before it.
+
+**For A (please action, A owns these files):**
+- `ingest.parse_synthetic_record` reads `error_code`, but B's JSONL has **`status`** (HTTP code). Suggest `error_code = str(status) if status and status >= 400 else None`.
+- `volume_spike` fires 111 times on the synthetic set. S1 (the benign 10:00 spike) is among them until Codex's traffic classifier lands. Consider raising the z threshold or requiring ≥3 consecutive windows.
+- `data/` is git-ignored, so teammates must run `python scripts/gen_synthetic.py --processed` before `run_day1_A.py`. `--processed` also writes `data/processed/metrics.parquet` (CPU/mem/latency/req panels and the Advisor's metric questions need it; A's ingest doesn't produce it).
+
+**For Codex:**
+- `common/schemas.py` and `common/features.py` on A's branch are A's **stand-ins**; replace them with yours.
+- Contract clash still open: windows' log-based `error_rate` vs metrics' request `error_rate` → suggest `req_error_rate`.
+- Add `.env` and `.streamlit/secrets.toml` to `.gitignore` (Gemini key safety).
+
+---
+
+## Day 2 (pulled forward)
+
+### Decision: the Advisor LLM is **Google Gemini** (team decision, 2026-12-07)
+- Key comes from env `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), or is pasted into the Ask Advisor sidebar (kept only in that browser session).
+  - PowerShell: `$env:GEMINI_API_KEY="..."; streamlit run app/Home.py`
+  - **Never commit the key.** Codex: please add `.env` and `.streamlit/secrets.toml` to `.gitignore`.
+- Model: env `GEMINI_MODEL` if set; otherwise the Advisor lists the models the key can use and picks the newest stable **Flash** model (falls back to `gemini-2.5-flash`). Google's docs show inconsistent model names, so nothing is hardcoded.
+- Uses the REST `v1beta/models/{model}:generateContent` endpoint with function calling, through Python's standard library: **no new dependency**. The model's own turns are sent back verbatim, which keeps the newer models' thought signatures valid during tool calls.
+- If Gemini fails (no key, bad key, quota, network), `auto` mode silently falls back to rules with a visible note. The demo can never die on the LLM.
+- Privacy: in Gemini mode, tool results (anomalies, log excerpts, metric stats) are sent to Google's API. Only the processed hackathon datasets are involved.
+
+### B6: Advisor tools layer ✅ (`agents/advisor.py`)
+`DataStore(mode)` reads the same files as the dashboard (outputs/fixtures). `Tools(store, source)` exposes plain functions used by **both** modes:
+
+| Tool | Returns |
+|---|---|
+| `get_summary()` | log volume, time range, levels, anomaly counts by type, top anomalies, latest incident |
+| `get_service_health()` | per service: anomaly count, worst severity, risk level/score/ETA (when predictions exist) |
+| `get_anomalies(service, type, include_benign, limit)` | severity-sorted anomalies with trimmed evidence |
+| `get_incident(incident_id="latest")` | root service, hypothesis, affected services, timeline |
+| `get_prediction(service)` | risk, failure type, ETA, top factors |
+| `get_recommendations(target, limit)` | actions, steps, confidence, recovery time, priority |
+| `get_metric(service, metric, start, end)` | median, peak (+ time), last, ≤30 downsampled points (`cpu/memory/latency/errors/traffic`) |
+| `search_logs(service, keyword(regex), level, start, end, limit)` | matching log lines |
+| `find_triggers(service, before, minutes=90)` | deploy/config/batch/restart lines just before an anomaly, i.e. root-cause breadcrumbs (rules mode) |
+
+### B7: Advisor brain ✅
+- **Rules mode** (offline, always works). Intent router: *what should I do* / *risk & predictions* / *root cause & incident* / *benign spike* / *why is X high/slow* (metric + service extraction, with aliases like "db", "auth", "gateway") / *summary*. Answers use the fixed 5-part format: **What's happening / Why (root cause) / What to do / Confidence / Evidence**.
+  - Day 1-safe: if incidents, predictions or recommendations don't exist yet, it says so and falls back to anomalies + a heuristic playbook (marked *heuristic*).
+- **Gemini mode:** system prompt (answer only from tools, cite ids, quote logs, look for triggers, same 5-part format) + 8 function declarations + a loop of up to 6 tool-call turns + 8k-char cap per tool result + the last 6 chat turns as memory.
+- **CLI:** `python -m agents.advisor "why is cpu high on auth-service?"` (`--mode auto|gemini|rules`, `--data outputs|fixtures`, `--source`, `--model`).
+- **Python API (for teammates):** `from agents.advisor import Advisor; Advisor(source="synthetic").answer("...")` → `Answer(text, mode, evidence, tool_calls, note)`.
+
+**Tested (rules mode, on mock outputs from the synthetic set):**
+
+| Question | Result |
+|---|---|
+| "Why is CPU high on auth-service?" | cpu_high anomaly, CPU peak 99% vs median 35%, **trigger found: `Config reloaded: bcrypt_cost=14 (was 10)`**, scale-out hint |
+| "Why is the order service using so much memory?" | mem peak 97.5%, **trigger found: `Deployed order-service version 3.2.7`**, OOM log quoted |
+| "Was the 10am spike a problem?" | 2 benign spikes, "errors and latency stayed at baseline, no action" |
+| "What's the root cause of the latest incident?" | no incidents.json yet → explains the most severe anomaly, with a note |
+| "Which services are at risk?" | no predictions.json yet → anomaly-based proxy, Low confidence |
+| "Summarise the logs" / "What should I do?" | counts, top anomalies, heuristic action |
+
+**Gemini path:** tested with an invalid key → HTTP 400 handled → rules fallback with a note. A **live answer still needs a real key**: run `python -m agents.advisor --mode gemini "summarise the logs"` once the key arrives.
+
+### B8: Ask Advisor page ✅ (`app/pages/8_Ask_Advisor.py`)
+Sidebar: mode (auto / gemini / rules), key field (hidden if the env key is set), optional model override, clear chat. The page shows a mode badge (🤖 Gemini / 📏 Rules), lists which outputs exist, has 6 suggested-question buttons and `st.chat_input` with history. Each answer has an "Evidence trail" expander listing the tool calls Gemini made, plus fallback notes. Passes `AppTest` (button click + typed question, no exceptions).
+
+---
+
+## Decisions & notes for teammates
+- **Repo location:** working in `C:\Users\vijay\Downloads\BGSW\logsentinel\`, laid out per plan section 0.5. Codex's scaffold (`common/`, `tests/fixtures/`) doesn't exist yet, so B's code doesn't depend on it.
+- S1 rows are `label=0` on purpose: a benign spike is normal. Use `incident_truth.json` (`is_incident=false`) to check it's **not** flagged.
+- Python here is 3.14 with pandas 3.0 and Streamlit 1.62 (plan says 3.11). Code avoids version-specific APIs. Use `width="stretch"`, not the deprecated `use_container_width`.
+- ⚠️ **Contract clash, for Codex:** `windows.parquet` has a log-based `error_rate`, and `metrics.parquet` also has `error_rate` (request-based). Joining metrics into windows will collide. **Proposal:** in windows, rename the metric one to `req_error_rate`. B's pages use the log-based `error_count / log_count` only, so they work either way.
+- The dashboard is built to degrade gracefully: every page shows a "waiting for X (owner)" note instead of crashing when a file is missing.
+
+- Pages import `ui` (works under `streamlit run app/Home.py`, which puts `app/` on the path). When testing a single page with `AppTest`, add `app/` and the repo root to `sys.path` first.
+
+## Open items / blockers
+- **Gemini key:** live-test with `python -m agents.advisor --mode gemini "summarise the logs"`, then rehearse the two demo questions in the UI.
+- Waiting on Codex: `tests/fixtures/*`, `common/schemas.py`, `common/io.py`.
+- Waiting on A: `events.parquet`, `anomalies.json` (the dashboard degrades gracefully until then).
