@@ -115,10 +115,10 @@ with left:
 with right:
     st.subheader("Baselines: what 'normal' looks like per service")
     st.caption("Median = a typical active minute. p95 = a busy-but-still-normal minute. "
-               "The detectors compare every minute against these.")
+               "CPU, memory and request rate appear for sources that have metrics (synthetic). The detectors compare every minute against these.")
     if windows is not None:
         b = eda.service_baselines(windows)
-        st.dataframe(b[b["source"] == source].drop(columns="source"), hide_index=True, width="stretch")
+        st.dataframe(b[b["source"] == source].drop(columns="source").dropna(axis=1, how="all"), hide_index=True, width="stretch")
     else:
         st.write("Run the feature builder to compute baselines.")
 

@@ -60,8 +60,12 @@ def service_baselines(windows: pd.DataFrame) -> pd.DataFrame:
         error_rate_median=("error_rate", "median"),
         error_rate_p95=("error_rate", lambda x: x.quantile(0.95)),
     )
-    if "latency_p95_ms" in windows:
-        lat = windows.dropna(subset=["latency_p95_ms"]).groupby(["source", "service"])["latency_p95_ms"]
-        b["latency_ms_median"] = lat.median()
-        b["latency_ms_p95"] = lat.quantile(0.95)
-    return b.round(3).reset_index()
+    # Latency, CPU, memory and request rate, where the source has them (synthetic does).
+    for col, name in [("latency_p95_ms", "latency_ms"), ("cpu_pct", "cpu_pct"),
+                      ("mem_pct", "mem_pct"), ("req_rate", "req_per_min")]:
+        if col in windows and windows[col].notna().any():
+            m = windows.dropna(subset=[col]).groupby(["source", "service"])[col]
+            b[f"{name}_median"] = m.median()
+            b[f"{name}_p95"] = m.quantile(0.95)
+    b = b.round(3).reset_index()
+    return b.dropna(axis=1, how="all")

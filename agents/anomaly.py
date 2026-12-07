@@ -67,12 +67,54 @@ def codex_hits(windows: pd.DataFrame) -> tuple[list[dict], list[dict]]:
     return metric, benign
 
 
+MINUTE = pd.Timedelta(minutes=1)
+RESOURCE_TYPES = {"cpu_high", "mem_high", "latency_spike"}
+
+
+def _explained_by_traffic(h: dict) -> bool:
+    """Signals that more traffic naturally causes: busier logs, a few more errors,
+    and CPU wobbling up (but not a hard CPU threshold breach or a trend)."""
+    return (h["type"] in ("error_spike", "volume_spike")
+            or (h["type"] == "cpu_high" and h["detector"] == "zscore")
+            or h["detector"] == "iforest")
+
+
 def drop_benign(hits: list[dict], benign: list[dict]) -> list[dict]:
-    """If a spike is just more traffic with a flat error %, it is not a problem."""
-    keys = {(b["source"], b["service"], pd.Timestamp(b["window_start"])) for b in benign}
+    """If a spike is just more traffic with healthy errors/latency, it is not a problem.
+    A 2-minute margin covers the ramp up and down at the edges of the spike."""
+    keys = set()
+    for b in benign:
+        t = pd.Timestamp(b["window_start"])
+        for d in range(-2, 3):
+            keys.add((b["source"], b["service"], t + d * MINUTE))
     return [h for h in hits
-            if not (h["type"] in ("error_spike", "volume_spike")
+            if not (_explained_by_traffic(h)
                     and (h["source"], h["service"], pd.Timestamp(h["window_start"])) in keys)]
+
+
+def drop_noise(hits: list[dict]) -> list[dict]:
+    """Z-score alone is jumpy on noisy metrics. Keep a z-score hit only if it is
+    confirmed: it lasts 2+ minutes, or another detector flags the same service
+    within 2 minutes. Low CPU / memory / latency (negative z) is not a problem."""
+    def key_min(h: dict) -> pd.Timestamp:
+        return pd.Timestamp(h["window_start"]).floor("min")
+
+    z_keys = {(h["source"], h["service"], h["type"], key_min(h)) for h in hits if h["detector"] == "zscore"}
+    other = {(h["source"], h["service"], key_min(h)) for h in hits if h["detector"] != "zscore"}
+    kept = []
+    for h in hits:
+        if h["detector"] != "zscore":
+            kept.append(h)
+            continue
+        z = h["details"].get("z")
+        if h["type"] in RESOURCE_TYPES and z is not None and z < 0:
+            continue
+        t, s, svc, typ = key_min(h), h["source"], h["service"], h["type"]
+        persists = any((s, svc, typ, t + d) in z_keys for d in (-MINUTE, MINUTE))
+        confirmed = any((s, svc, t + d * MINUTE) in other for d in range(-2, 3))
+        if persists or confirmed:
+            kept.append(h)
+    return kept
 
 
 def merge_hits(hits: list[dict]) -> list[dict]:
@@ -99,8 +141,11 @@ def merge_hits(hits: list[dict]) -> list[dict]:
     return groups
 
 
-def severity(a: dict, fatal_in_window: bool) -> str:
+def severity(a: dict, fatal_in_window: bool, error_count: int = 0) -> str:
     n = len(a["detectors_fired"])
+    # Isolation Forest alone only says "unusual", not "broken": without errors, cap it at med.
+    if a["detectors_fired"] == ["iforest"] and error_count == 0 and not fatal_in_window:
+        return "med" if a["score"] >= 0.6 else "low"
     if fatal_in_window or n >= 3 or a["score"] >= 0.85:
         return "high"
     if n >= 2 or a["score"] >= 0.6:
@@ -181,12 +226,16 @@ def run() -> list[dict]:
     metric, benign = codex_hits(windows)
     print(f"[anomaly] log hits: {len(hits)}  metric hits: {len(metric)}  benign windows: {len(benign)}")
     hits = drop_benign(hits + metric, benign)
+    before = len(hits)
+    hits = drop_noise(hits)
+    print(f"[anomaly] dropped {before - len(hits)} unconfirmed z-score hits")
 
     merged = merge_hits(hits) + merge_hits(benign)   # benign ones are kept for the UI, low severity
     out = []
     for a in sorted(merged, key=lambda x: (x["source"], x["ts_start"])):
         ev, has_fatal = evidence(a, events, windows)
-        sev = "low" if a["type"] == "benign_traffic_spike" else severity(a, has_fatal)
+        sev = ("low" if a["type"] == "benign_traffic_spike"
+               else severity(a, has_fatal, int(ev["metrics"]["error_count"])))
         out.append({
             "id": "", "source": a["source"], "service": a["service"],
             "ts_start": a["ts_start"].isoformat(), "ts_end": a["ts_end"].isoformat(),
