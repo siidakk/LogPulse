@@ -30,7 +30,8 @@ def main() -> None:
         with urllib.request.urlopen(url, timeout=60) as r:
             data = r.read()
         dest.write_bytes(data)
-        print(f"{folder:10} {len(data):>8,} bytes  {data.count(b'\n'):>5} lines -> {dest.relative_to(ROOT)}")
+        n_lines = data.count(b"\n")   # outside the f-string: a backslash inside one needs Python 3.12+
+        print(f"{folder:10} {len(data):>8,} bytes  {n_lines:>5} lines -> {dest.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

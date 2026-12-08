@@ -131,7 +131,7 @@ The dashboard is a Streamlit app (`app/Home.py`). Pick the log source in the sid
 
 ## How to run it on your PC
 
-The whole Day 1 run takes about 1.5 minutes on a laptop. Use Python 3.11; on Windows the command is usually `py` rather than `python`.
+The whole Day 1 run takes about 2 to 5 minutes on a laptop. Use Python 3.11; on Windows the command is usually `py` rather than `python`.
 
 1. Get the code: `git clone https://github.com/siidakk/LogPulse.git`, then `cd LogPulse` (branch `main`).
 2. Install: `py -m pip install -r requirements.txt`
